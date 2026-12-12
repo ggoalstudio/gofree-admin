@@ -7,7 +7,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://dtdxwznechiffhkerufr.supabase.co; base-uri 'none'; form-action 'none'">
   <title>إدارة Go~Free</title>
   <link rel="stylesheet" href="./style.css">
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=phone-invite-1" defer></script>
   <script src="./control.js" defer></script>
 </head>
 <body>
@@ -52,11 +52,24 @@
       <h1>اختَر كلمة مرورك الشخصية</h1>
       <p id="finish-email" dir="ltr"></p>
       <form id="finish-form">
+        <label id="finish-phone" hidden>رقم الهاتف المسجّل في الدعوة <input name="phone" type="tel" dir="ltr" autocomplete="tel" placeholder="+20…" maxlength="32"></label>
         <label>كلمة المرور المؤقتة <input name="code" type="text" dir="ltr" autocomplete="off" spellcheck="false" maxlength="35" required></label>
         <label>كلمة المرور الشخصية <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
         <label>أعد كتابة كلمة المرور <input name="confirmation" type="password" autocomplete="new-password" minlength="8" required></label>
         <button type="submit">حفظ كلمة المرور</button>
       </form>
+    </section>
+    <section id="confirm-phone" class="card narrow" hidden>
+      <h1>أكمل تفعيل حسابك</h1>
+      <p>اكتب رقم الهاتف الذي سجّله المالك في الدعوة.</p>
+      <form id="confirm-phone-form">
+        <label>رقم الهاتف <input name="phone" type="tel" dir="ltr" autocomplete="tel" placeholder="+20…" maxlength="32" required></label>
+        <button type="submit">تأكيد الرقم</button>
+      </form>
+    </section>
+    <section id="activated" class="card narrow" hidden>
+      <h1>اكتمل تسجيل حسابك</h1>
+      <p id="activation-summary">تسجيلك اكتمل. افتح تطبيق Go~Free على هاتفك، وسجّل الدخول ببريدك وكلمة مرورك الشخصية.</p>
     </section>
     <div id="dashboard" hidden>
       <header class="page-heading">
@@ -76,6 +89,7 @@
         <h2>إضافة دعوة</h2>
         <form id="invite-form" class="row">
           <label>بريد المستخدم <input name="email" type="email" required></label>
+          <label>رقم هاتف المستخدم <input name="phone" type="tel" dir="ltr" autocomplete="tel" placeholder="+20…" maxlength="32" required></label>
           <label>الدور <select name="role"><option value="user">مستخدم</option><option value="owner">مالك</option><option value="primary">مالك أساسي</option></select></label>
           <label>طريقة الدعوة <select name="method"><option value="link">رابط التسجيل</option><option value="temporary">كلمة مرور مؤقتة</option></select></label>
           <button type="submit">حفظ الدعوة</button>

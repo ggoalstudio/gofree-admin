@@ -18,7 +18,7 @@ function message(text, error = false) {
 }
 
 function view(name) {
-  for (const id of ['login', 'register', 'temporary', 'finish', 'dashboard']) $(id).hidden = id !== name;
+  for (const id of ['login', 'register', 'temporary', 'finish', 'confirm-phone', 'activated', 'dashboard']) $(id).hidden = id !== name;
   $('signout').hidden = name !== 'dashboard';
 }
 
@@ -54,6 +54,10 @@ const errors = {
   account_unavailable: 'الحساب غير متاح.',
   invalid_credentials: 'راجع البريد وكلمة المرور.',
   email_not_confirmed: 'أكّد بريدك الإلكتروني أولًا.',
+  invalid_invite_phone: 'اكتب رقم الهاتف مع مفتاح الدولة، مثل +20.',
+  invite_phone_in_use: 'رقم الهاتف مرتبط بحساب أو دعوة أخرى.',
+  invite_phone_mismatch: 'الرقم مختلف عن الرقم المسجّل في الدعوة. راجع الرقم مع المالك.',
+  invitation_unavailable: 'الدعوة غير متاحة أو انتهت صلاحيتها. تواصل مع المالك.',
   invalid_temporary_code: 'كلمة المرور المؤقتة غير صحيحة، أو انتهت، أو استُخدمت بالفعل.',
   signup_disabled: 'إنشاء الحسابات بالبريد مغلق في إعدادات Supabase.',
 };
@@ -64,6 +68,12 @@ function showError(error) {
   if (error.code === 'PGRST202' || error.code === '42501') return message('وظائف لوحة الإدارة تحتاج إلى تثبيت في Supabase.', true);
   if (error.status === 401) {
     session = null;
+    if (setupSession) {
+      setupSession = undefined;
+      const temporary = new URLSearchParams(location.search).has('setup');
+      view(temporary ? 'temporary' : 'register');
+      return message('انتهت جلسة التأكيد. افتح أحدث رسالة من بريدك.', true);
+    }
     view('login');
     return message('انتهت الجلسة. سجّل الدخول مرة أخرى.', true);
   }
@@ -252,6 +262,36 @@ const inviteCheck = (email, code) => request('/rest/v1/rpc/go_web_temporary_invi
   {body: {p_email: email, p_code: code}});
 let setupSession;
 
+function invitationPhone(value) {
+  let phone = value.trim().replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[۰-۹]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/[\s()-]/g, '');
+  if (phone.startsWith('00')) phone = '+' + phone.slice(2);
+  if (/^01[0125][0-9]{8}$/.test(phone)) phone = '+20' + phone.slice(1);
+  if (!/^\+[1-9][0-9]{6,14}$/.test(phone)) throw new Error('invalid_invite_phone');
+  return phone;
+}
+
+function confirmInvitationPhone(token, phone, code, finish) {
+  return request('/rest/v1/rpc/go_web_confirm_invite_phone', {
+    token, body: {p_phone: phone, p_code: code, p_finish: finish},
+  });
+}
+
+function finishInvitation(token, form) {
+  setupSession = undefined;
+  form.reset();
+  request('/auth/v1/logout?scope=local', {token}).catch(() => {});
+  showActivationComplete();
+}
+
+submit('confirm-phone-form', async ({phone}, form) => {
+  if (!setupSession) return message('افتح أحدث رابط تأكيد البريد لإكمال التسجيل.', true);
+  const {token} = setupSession;
+  await confirmInvitationPhone(token, invitationPhone(phone), null, true);
+  finishInvitation(token, form);
+});
+
 function makeTemporaryCode() {
   const values = crypto.getRandomValues(new Uint32Array(4));
   return [...values].map(word => word.toString(16).padStart(8, '0')).join('-').toUpperCase();
@@ -265,7 +305,7 @@ function clearTemporaryResult() {
 submit('register-form', async ({email, password}, form) => {
   await request('/auth/v1/signup?redirect_to=' + encodeURIComponent(registration.href), {body: {email: email.trim().toLowerCase(), password}});
   form.reset();
-  message('راجع بريدك لتأكيد الحساب، ثم استخدم نفس البيانات في Go~Free.');
+  message('راجع بريدك وافتح رابط التأكيد لإكمال التسجيل.');
 });
 
 submit('temporary-form', async ({email, code}, form) => {
@@ -278,33 +318,32 @@ submit('temporary-form', async ({email, code}, form) => {
   message('افتح رسالة تأكيد البريد. الرابط هيفتح لك صفحة اختيار كلمة مرورك الشخصية.');
 });
 
-submit('finish-form', async ({code, password, confirmation}, form) => {
+submit('finish-form', async ({code, password, confirmation, phone}, form) => {
   if (!setupSession) return message('افتح أحدث رابط تأكيد البريد لإكمال التسجيل.', true);
   if (password !== confirmation) return message('كلمتا المرور مختلفتان.', true);
   const temporary = codeFor(code);
   if (!validCode(temporary) || !await inviteCheck(setupSession.email, temporary)) throw new Error('invalid_temporary_code');
   if (codeFor(password) === temporary) return message('اختر كلمة مرور شخصية مختلفة عن المؤقتة.', true);
-  const token = setupSession.token;
+  const {token, requiresPhone} = setupSession;
+  const number = requiresPhone ? invitationPhone(phone) : null;
+  if (requiresPhone) await confirmInvitationPhone(token, number, temporary, false);
   await request('/auth/v1/user', {method: 'PUT', token, body: {password}});
-  await request('/rest/v1/rpc/go_web_complete_temporary_invite', {token, body: {p_code: temporary}});
-  setupSession = undefined;
-  form.reset();
-  request('/auth/v1/logout?scope=local', {token}).catch(() => {});
-  view('login');
-  message('تم حفظ كلمة مرورك الشخصية. افتح Go~Free وسجّل الدخول ببريدك وكلمة المرور الجديدة.');
+  if (requiresPhone) await confirmInvitationPhone(token, number, temporary, true);
+  else await request('/rest/v1/rpc/go_web_complete_temporary_invite', {token, body: {p_code: temporary}});
+  finishInvitation(token, form);
 });
 
-submit('invite-form', async ({email, role, method}, form) => {
+submit('invite-form', async ({email, role, method, phone}, form) => {
+  const number = invitationPhone(phone);
   if (!await confirmChange('حفظ دعوة لـ ' + email + ' بدور ' + roles[role])) return;
   clearTemporaryResult();
-  if (method === 'temporary') {
-    const code = makeTemporaryCode();
-    await rpc('invite_temporary', {p_email: email.trim(), p_role: role, p_code: code});
+  const code = method === 'temporary' ? makeTemporaryCode() : null;
+  await rpc('invite_phone', {p_email: email.trim(), p_role: role, p_phone: number, p_code: code});
+  if (code) {
     $('temporary-code').value = code;
     $('temporary-result').hidden = false;
     message('تم حفظ الدعوة المؤقتة. انسخها الآن لمشاركتها مع المدعو.');
   } else {
-    await rpc('invite', {p_email: email.trim(), p_role: role});
     message('تم حفظ الدعوة. انسخ رابط التسجيل وشاركه مع الشخص المدعو.');
   }
   form.reset();
@@ -344,12 +383,22 @@ $('show-login').onclick = () => { message(''); view('login'); };
 $('show-temporary').onclick = () => { message(''); view('temporary'); };
 $('temporary-back').onclick = () => { message(''); view('register'); };
 
+function showActivationComplete() {
+  const url = new URL(location.href);
+  url.search = '?activated=1';
+  url.hash = '';
+  history.replaceState(null, '', url.pathname + url.search);
+  message('');
+  view('activated');
+}
+
 async function handleAuthReturn() {
   const params = new URLSearchParams(location.search);
   const authReturn = new URLSearchParams(location.hash.slice(1));
   if (authReturn.has('access_token') || authReturn.has('error')) {
     history.replaceState(null, '', location.pathname + location.search);
   }
+  if (params.has('activated')) { showActivationComplete(); return; }
   if (params.has('temporary')) view('temporary');
   else if (params.has('register')) view('register');
   if (authReturn.has('error')) {
@@ -357,20 +406,31 @@ async function handleAuthReturn() {
     return;
   }
   const token = authReturn.get('access_token');
-  if (params.has('setup')) {
-    if (!token) {
-      view('temporary');
-      message('أدخل بريدك وكلمة المرور المؤقتة لإرسال رابط تأكيد جديد.', true);
-      return;
-    }
-    const identity = await request('/auth/v1/user', {method: 'GET', token});
-    if (!identity?.email || !identity.email_confirmed_at) throw new Error('verified_email_required');
-    setupSession = {token, email: identity.email};
+  const temporary = params.has('setup');
+  if (temporary && !token) {
+    view('temporary');
+    message('أدخل بريدك وكلمة المرور المؤقتة لإرسال رابط تأكيد جديد.', true);
+    return;
+  }
+  if (!token) return;
+  view(temporary ? 'temporary' : 'register');
+  setupSession = {token};
+  const identity = await request('/auth/v1/user', {method: 'GET', token});
+  if (!identity?.email || !identity.email_confirmed_at) throw new Error('verified_email_required');
+  const requiresPhone = await request('/rest/v1/rpc/go_web_my_invite_phone', {token}).catch(error => {
+    if (error.code === 'PGRST202') return false;
+    throw error;
+  });
+  setupSession = {token, email: identity.email, requiresPhone};
+  if (temporary) {
     $('finish-email').textContent = identity.email;
+    $('finish-phone').hidden = !requiresPhone;
+    $('finish-form').elements.phone.required = requiresPhone;
     view('finish');
-  } else if (token) {
-    request('/auth/v1/logout?scope=local', {token}).catch(() => {});
-    message('تم تأكيد البريد. يمكنك الآن الدخول في التطبيق.');
+  } else if (requiresPhone) {
+    view('confirm-phone');
+  } else {
+    finishInvitation(token, $('register-form'));
   }
 }
 handleAuthReturn().catch(showError);
