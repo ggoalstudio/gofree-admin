@@ -46,3 +46,9 @@ nav a { color: var(--accent); padding-inline-end: .75rem; }
 dialog { background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 12px; max-width: min(calc(100% - 2rem), 28rem); }
 dialog::backdrop { background: #070e12bd; }
 .check { display: flex; align-items: center; }
+
+.control-app { --accent: #cbd6de; }
+.control-app .brand { display:flex; align-items:center; gap:.7rem; }
+.control-app .brand::before { content:'GF'; display:grid; place-items:center; width:2.6rem; height:2.6rem;
+  color:#e1e7ec; background:#18232b; border:1px solid #718491; border-radius:.6rem; font-weight:800; }
+.control-app #unlock-fingerprint:not([hidden]) { margin-inline-end:.4rem; margin-block-end:.4rem; }

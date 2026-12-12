@@ -8,10 +8,11 @@
   <title>إدارة Go~Free</title>
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js" defer></script>
+  <script src="./control.js" defer></script>
 </head>
 <body>
   <header class="masthead">
-    <strong class="brand" dir="ltr">Go~Free</strong>
+    <strong id="brand" class="brand" dir="ltr">Go~Free</strong>
     <button id="signout" class="secondary" type="button" hidden>تسجيل الخروج</button>
   </header>
   <main>
@@ -24,6 +25,7 @@
         <label>كلمة المرور <input name="password" type="password" autocomplete="current-password" required></label>
         <button type="submit">دخول</button>
       </form>
+      <button id="unlock-fingerprint" type="button" class="secondary" hidden>دخول بالبصمة</button>
       <button id="show-register" type="button" class="secondary">إنشاء حساب ببريد مدعوّ</button>
     </section>
     <section id="register" class="card narrow" hidden>
@@ -34,12 +36,32 @@
         <label>كلمة مرور جديدة <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
         <button type="submit">إرسال رسالة تأكيد البريد</button>
       </form>
+      <button id="show-temporary" type="button" class="secondary">معي كلمة مرور مؤقتة</button>
       <button id="show-login" type="button" class="secondary">العودة إلى دخول المالك</button>
+    </section>
+    <section id="temporary" class="card narrow" hidden>
+      <h1>تسجيل بكلمة مرور مؤقتة</h1>
+      <form id="temporary-form">
+        <label>البريد المدعو <input name="email" type="email" autocomplete="username" required></label>
+        <label>كلمة المرور المؤقتة <input name="code" type="text" dir="ltr" autocomplete="off" spellcheck="false" maxlength="35" required></label>
+        <button type="submit">أرسل رابط تأكيد البريد</button>
+      </form>
+      <button id="temporary-back" class="secondary" type="button">العودة إلى التسجيل</button>
+    </section>
+    <section id="finish" class="card narrow" hidden>
+      <h1>اختَر كلمة مرورك الشخصية</h1>
+      <p id="finish-email" dir="ltr"></p>
+      <form id="finish-form">
+        <label>كلمة المرور المؤقتة <input name="code" type="text" dir="ltr" autocomplete="off" spellcheck="false" maxlength="35" required></label>
+        <label>كلمة المرور الشخصية <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+        <label>أعد كتابة كلمة المرور <input name="confirmation" type="password" autocomplete="new-password" minlength="8" required></label>
+        <button type="submit">حفظ كلمة المرور</button>
+      </form>
     </section>
     <div id="dashboard" hidden>
       <header class="page-heading">
         <div><h1>إدارة الحسابات</h1><p id="identity" dir="ltr"></p></div>
-        <button id="refresh" type="button" class="secondary">تحديث</button>
+        <div class="row"><button id="fingerprint-setting" type="button" class="secondary" hidden>تفعيل البصمة</button><button id="refresh" type="button" class="secondary">تحديث</button></div>
       </header>
       <nav aria-label="أقسام الإدارة">
         <a href="#requests">الطلبات</a>
@@ -55,10 +77,15 @@
         <form id="invite-form" class="row">
           <label>بريد المستخدم <input name="email" type="email" required></label>
           <label>الدور <select name="role"><option value="user">مستخدم</option><option value="owner">مالك</option><option value="primary">مالك أساسي</option></select></label>
+          <label>طريقة الدعوة <select name="method"><option value="link">رابط التسجيل</option><option value="temporary">كلمة مرور مؤقتة</option></select></label>
           <button type="submit">حفظ الدعوة</button>
         </form>
         <p>شارك رابط التسجيل مع الشخص المدعو بعد حفظ الدعوة.</p>
         <div class="row"><input id="register-link" type="url" readonly aria-label="رابط تسجيل المستخدم"><button id="copy-link" type="button" class="secondary">نسخ الرابط</button></div>
+        <div id="temporary-result" hidden>
+          <p>شارك كلمة المرور المؤقتة مع المدعو فقط. صلاحيتها سبعة أيام وتُستخدم مرة واحدة.</p>
+          <div class="row"><input id="temporary-code" readonly dir="ltr" aria-label="كلمة المرور المؤقتة"><button id="copy-temporary" type="button" class="secondary">نسخ الدعوة المؤقتة</button></div>
+        </div>
         <div id="invitation-list"></div>
       </section>
       <section id="members" class="card">
