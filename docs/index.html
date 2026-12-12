@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://dtdxwznechiffhkerufr.supabase.co; base-uri 'none'; form-action 'none'">
+  <title>إدارة Go~Free</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <strong class="brand" dir="ltr">Go~Free</strong>
+    <button id="signout" class="secondary" type="button" hidden>تسجيل الخروج</button>
+  </header>
+  <main>
+    <div id="status" role="status" aria-live="polite" hidden></div>
+    <section id="login" class="card narrow">
+      <h1>إدارة الحسابات</h1>
+      <p>سجّل دخولك بحساب المالك الأساسي.</p>
+      <form id="login-form">
+        <label>البريد الإلكتروني <input name="email" type="email" autocomplete="username" required></label>
+        <label>كلمة المرور <input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">دخول</button>
+      </form>
+      <button id="show-register" type="button" class="secondary">إنشاء حساب ببريد مدعوّ</button>
+    </section>
+    <section id="register" class="card narrow" hidden>
+      <h1>إنشاء حساب Go~Free</h1>
+      <p>استخدم البريد الذي دعاك إليه المالك. بعد تأكيد البريد، ادخل في التطبيق بنفس البريد وكلمة المرور.</p>
+      <form id="register-form">
+        <label>البريد المدعو <input name="email" type="email" autocomplete="username" required></label>
+        <label>كلمة مرور جديدة <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+        <button type="submit">إرسال رسالة تأكيد البريد</button>
+      </form>
+      <button id="show-login" type="button" class="secondary">العودة إلى دخول المالك</button>
+    </section>
+    <div id="dashboard" hidden>
+      <header class="page-heading">
+        <div><h1>إدارة الحسابات</h1><p id="identity" dir="ltr"></p></div>
+        <button id="refresh" type="button" class="secondary">تحديث</button>
+      </header>
+      <nav aria-label="أقسام الإدارة">
+        <a href="#requests">الطلبات</a>
+        <a href="#invite">الدعوات</a>
+        <a href="#members">المستخدمون</a>
+      </nav>
+      <section id="requests" class="card">
+        <h2>الطلبات المعلقة</h2>
+        <div id="request-list"></div>
+      </section>
+      <section id="invite" class="card">
+        <h2>إضافة دعوة</h2>
+        <form id="invite-form" class="row">
+          <label>بريد المستخدم <input name="email" type="email" required></label>
+          <label>الدور <select name="role"><option value="user">مستخدم</option><option value="owner">مالك</option><option value="primary">مالك أساسي</option></select></label>
+          <button type="submit">حفظ الدعوة</button>
+        </form>
+        <p>شارك رابط التسجيل مع الشخص المدعو بعد حفظ الدعوة.</p>
+        <div class="row"><input id="register-link" type="url" readonly aria-label="رابط تسجيل المستخدم"><button id="copy-link" type="button" class="secondary">نسخ الرابط</button></div>
+        <div id="invitation-list"></div>
+      </section>
+      <section id="members" class="card">
+        <h2>المستخدمون والصلاحيات</h2>
+        <form id="search-form" class="row">
+          <label>البحث بالبريد <input name="query" type="search"></label>
+          <button type="submit" class="secondary">بحث</button>
+        </form>
+        <div id="member-list"></div>
+        <div class="row">
+          <button id="prev" type="button" class="secondary">السابق</button>
+          <button id="next" type="button" class="secondary">التالي</button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="confirm">
+    <form method="dialog">
+      <h2>تأكيد التغيير</h2>
+      <p id="confirm-text"></p>
+      <div class="row">
+        <button value="yes">تأكيد</button>
+        <button value="no" class="secondary">إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

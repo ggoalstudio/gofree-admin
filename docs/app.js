@@ -1,0 +1,282 @@
+'use strict';
+
+const server = 'https://dtdxwznechiffhkerufr.supabase.co';
+const publicKey = 'sb_publishable_t44zBq7sX_vbgl06eD-x-g_6rTiRHar';
+const roles = {user: 'مستخدم', owner: 'مالك', primary: 'مالك أساسي'};
+const $ = id => document.getElementById(id);
+let session;
+let offset = 0;
+let query = '';
+let loading = false;
+let loadId = 0;
+
+function message(text, error = false) {
+  const box = $('status');
+  box.hidden = !text;
+  box.dataset.error = String(error);
+  box.textContent = text;
+}
+
+function view(name) {
+  for (const id of ['login', 'register', 'dashboard']) $(id).hidden = id !== name;
+  $('signout').hidden = name !== 'dashboard';
+}
+
+async function request(path, {body, token, method = 'POST'} = {}) {
+  const response = await fetch(server + path, {
+    method,
+    headers: {
+      apikey: publicKey,
+      'Content-Type': 'application/json',
+      ...(token ? {Authorization: 'Bearer ' + token} : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(20000),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(result?.message || result?.msg || result?.error_description || 'request_failed');
+    error.status = response.status;
+    error.code = result?.code;
+    throw error;
+  }
+  return result;
+}
+
+const rpc = (name, body) => request('/rest/v1/rpc/go_web_admin_' + name, {body, token: session?.access_token});
+const errors = {
+  primary_owner_required: 'هذه اللوحة متاحة للمالك الأساسي ببريد مؤكّد.',
+  owner_device_required: 'فعّل حساب المالك الأساسي في التطبيق أولًا، ثم أعد محاولة حفظ الدعوة.',
+  protected_owner: 'هذا الحساب محمي من تغيير الدور أو الإيقاف من اللوحة.',
+  already_active: 'هذا البريد مرتبط بحساب مفعّل. عدّل صلاحياته من قسم المستخدمين.',
+  verified_email_required: 'يجب تأكيد البريد قبل منح صلاحية المالك.',
+  request_unavailable: 'الطلب غير متاح أو سبق التعامل معه.',
+  account_unavailable: 'الحساب غير متاح.',
+  invalid_credentials: 'راجع البريد وكلمة المرور.',
+  email_not_confirmed: 'أكّد بريدك الإلكتروني أولًا.',
+  signup_disabled: 'إنشاء الحسابات بالبريد مغلق في إعدادات Supabase.',
+};
+
+function showError(error) {
+  const translated = errors[error.message] || errors[error.code];
+  if (translated) return message(translated, true);
+  if (error.code === 'PGRST202') return message('وظائف لوحة الإدارة تحتاج إلى تثبيت في Supabase.', true);
+  if (error.status === 401) {
+    session = null;
+    view('login');
+    return message('انتهت الجلسة. سجّل الدخول مرة أخرى.', true);
+  }
+  if (error.status === 429) return message('محاولات كثيرة. انتظر قليلًا ثم حاول مجددًا.', true);
+  message('تعذّر إكمال العملية. أعد المحاولة.', true);
+}
+
+function element(tag, value = '', className = '') {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  if (className) node.className = className;
+  return node;
+}
+
+function button(label, fn, className = '') {
+  const node = element('button', label, className);
+  node.type = 'button';
+  node.addEventListener('click', fn);
+  return node;
+}
+
+function date(value) {
+  return new Date(value).toLocaleString('ar');
+}
+
+function confirmChange(text) {
+  const dialog = $('confirm');
+  $('confirm-text').textContent = text;
+  dialog.returnValue = 'no';
+  dialog.showModal();
+  return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), {once: true}));
+}
+
+async function change(control, text, action) {
+  if (control.disabled) return;
+  control.disabled = true;
+  try {
+    if (!await confirmChange(text)) return;
+    message('');
+    await action();
+    await load();
+    message('تم حفظ التغيير.');
+  } catch (error) { showError(error); }
+  finally { control.disabled = false; }
+}
+
+function renderRequests(data) {
+  const list = $('request-list');
+  list.replaceChildren();
+  const requests = [
+    ...data.device_requests.map(row => ({...row, kind: 'device', label: 'تفعيل جهاز'})),
+    ...data.access_requests.map(row => ({...row, kind: 'access', label: 'طلب وصول'})),
+  ].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  if (!requests.length) list.append(element('p', 'لا توجد طلبات معلقة.'));
+  for (const row of requests) {
+    const item = element('article', '', 'item');
+    item.append(element('bdi', row.email || row.phone || 'بدون بريد'), element('p', row.label + ' · ' + date(row.created_at)));
+    const controls = element('div', '', 'row');
+    for (const approve of [true, false]) {
+      const label = approve ? 'قبول الطلب' : 'رفض الطلب';
+      controls.append(button(label, event => change(event.currentTarget, label + ' — ' + (row.email || row.phone),
+        () => rpc('decide', {p_kind: row.kind, p_id: String(row.id), p_approve: approve})), approve ? '' : 'secondary'));
+    }
+    item.append(controls);
+    list.append(item);
+  }
+}
+
+function renderInvitations(rows) {
+  const list = $('invitation-list');
+  list.replaceChildren();
+  for (const row of rows) {
+    const item = element('div', '', 'item');
+    const status = row.accepted ? 'تم قبول الدعوة' : Date.parse(row.expires_at) > Date.now() ? 'في انتظار التسجيل' : 'انتهت الدعوة';
+    item.append(element('bdi', row.email), element('p', roles[row.role] + ' · ' + status));
+    list.append(item);
+  }
+}
+
+function labelFor(title, field, className = '') {
+  const label = element('label', title, className);
+  label.append(field);
+  return label;
+}
+
+function renderAccounts(rows) {
+  $('prev').disabled = offset === 0;
+  $('next').disabled = rows.length <= 50;
+  const list = $('member-list');
+  list.replaceChildren();
+  if (!rows.length) list.append(element('p', 'لا توجد حسابات مطابقة.'));
+  for (const row of rows.slice(0, 50)) {
+    const item = element('article', '', 'member item');
+    const heading = element('div', '', 'item-head');
+    heading.append(element('bdi', row.email || 'بدون بريد'), element('small',
+      [roles[row.role], row.suspended ? 'موقوف' : row.device_active ? 'الجهاز مفعّل' : 'الجهاز غير مفعّل',
+        row.verified ? 'بريد مؤكّد' : 'بريد غير مؤكّد'].join(' · ')));
+    item.append(heading);
+    if (row.role_locked) item.append(element('small', 'الدور وحالة الحساب محميان.'));
+    if (!row.role_locked || row.role !== 'primary') {
+      const props = element('div', '', 'row');
+      const role = element('select');
+      for (const [value, name] of Object.entries(roles)) {
+        const option = element('option', name);
+        option.value = value;
+        role.append(option);
+      }
+      role.value = row.role;
+      role.disabled = row.role_locked;
+      const limit = element('input');
+      limit.type = 'number';
+      limit.step = '1';
+      limit.min = '0';
+      limit.max = '2147483647';
+      limit.value = row.operation_limit;
+      const suspended = element('input');
+      suspended.type = 'checkbox';
+      suspended.checked = row.suspended;
+      suspended.disabled = row.role_locked;
+      const updateLimit = () => { limit.disabled = role.value === 'primary'; };
+      role.onchange = updateLimit;
+      updateLimit();
+      props.append(labelFor('الدور', role), labelFor('حد العمليات', limit), labelFor('إيقاف الحساب', suspended, 'check'));
+      props.append(button('حفظ', event => {
+        if (!limit.disabled && (!limit.value || !limit.checkValidity())) return limit.reportValidity();
+        const values = {p_user: row.id, p_role: role.value, p_suspended: suspended.checked,
+          p_limit: limit.disabled ? 0 : Number(limit.value)};
+        change(event.currentTarget, 'حفظ الصلاحيات لحساب ' + (row.email || row.id), () => rpc('update', values));
+      }));
+      item.append(props);
+    }
+    list.append(item);
+  }
+}
+
+async function load(initial = false) {
+  const id = ++loadId;
+  const active = session;
+  loading = true;
+  try {
+    const data = await rpc('dashboard', {p_query: query, p_offset: offset});
+    if (id !== loadId || active !== session) return;
+    renderRequests(data);
+    renderInvitations(data.invitations);
+    renderAccounts(data.accounts);
+    if (initial) {
+      $('identity').textContent = session.user?.email || '';
+      view('dashboard');
+    }
+  } finally { if (id === loadId) loading = false; }
+}
+
+function submit(formId, fn) {
+  $(formId).addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submitter = event.submitter || form.querySelector('button');
+    if (submitter.disabled) return;
+    submitter.disabled = true;
+    message('');
+    try { await fn(Object.fromEntries(new FormData(form)), form); }
+    catch (error) { showError(error); }
+    finally { submitter.disabled = false; }
+  });
+}
+
+submit('login-form', async ({email, password}, form) => {
+  session = await request('/auth/v1/token?grant_type=password', {body: {email: email.trim().toLowerCase(), password}});
+  try { await load(true); }
+  catch (error) { session = null; throw error; }
+  finally { form.elements.password.value = ''; }
+});
+
+const registration = new URL(location.pathname, location.origin);
+registration.searchParams.set('register', '1');
+$('register-link').value = registration.href;
+
+submit('register-form', async ({email, password}, form) => {
+  await request('/auth/v1/signup?redirect_to=' + encodeURIComponent(registration.href), {body: {email: email.trim().toLowerCase(), password}});
+  form.reset();
+  message('راجع بريدك لتأكيد الحساب، ثم استخدم نفس البيانات في Go~Free.');
+});
+
+submit('invite-form', async ({email, role}, form) => {
+  if (!await confirmChange('حفظ دعوة لـ ' + email + ' بدور ' + roles[role])) return;
+  await rpc('invite', {p_email: email.trim(), p_role: role});
+  form.reset();
+  await load();
+  message('تم حفظ الدعوة. انسخ رابط التسجيل وشاركه مع الشخص المدعو.');
+});
+submit('search-form', async ({query: text}) => { query = text.trim(); offset = 0; await load(); });
+$('refresh').onclick = () => load().catch(showError);
+$('prev').onclick = () => { if (!loading) { offset = Math.max(0, offset - 50); load().catch(showError); } };
+$('next').onclick = () => { if (!loading) { offset += 50; load().catch(showError); } };
+$('copy-link').onclick = async () => {
+  try { await navigator.clipboard.writeText(registration.href); message('تم نسخ الرابط.'); }
+  catch { $('register-link').select(); message('حدّد الرابط وانسخه من الحقل.'); }
+};
+$('signout').onclick = async () => {
+  const token = session?.access_token;
+  session = null;
+  query = '';
+  offset = 0;
+  for (const id of ['member-list', 'request-list', 'invitation-list', 'identity']) $(id).replaceChildren();
+  view('login');
+  message('');
+  if (token) await request('/auth/v1/logout', {token}).catch(() => {});
+};
+$('show-register').onclick = () => { message(''); view('register'); };
+$('show-login').onclick = () => { message(''); view('login'); };
+
+const authReturn = new URLSearchParams(location.hash.slice(1));
+if (authReturn.has('access_token') || authReturn.has('error')) {
+  history.replaceState(null, '', location.pathname + location.search);
+  message(authReturn.has('error') ? 'تعذّر تأكيد البريد. راجع أحدث رسالة.' : 'تم تأكيد البريد. يمكنك الآن الدخول في التطبيق.', authReturn.has('error'));
+}
+if (new URLSearchParams(location.search).has('register')) view('register');
