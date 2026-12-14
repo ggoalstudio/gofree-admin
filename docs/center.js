@@ -72,7 +72,30 @@ const sections={
  async models(){const rows=await read('models');const p=panel('إضافة أو تعديل نموذج');
  p.append(node('p','الكتالوج في التطبيق فارغ إلى أن يتم نشر نموذج من هنا. تأكد من مجانية النموذج وإتاحته لدى المزوّد.','cc-muted'));
  const category=[['text','نصوص'],['image','صور'],['video','فيديو'],['audio','صوت'],['animation','أنيميشن'],['cartoon','كرتون'],['tracking','متابعة الأعمال']];
- const input=form(p,[['id','معرّف النموذج','text',''],['provider','المزوّد','text','OpenRouter'],['label','الاسم الظاهر','text',''],['category','التصنيف','select','text',category],['free_verified','تم التأكد من أن النموذج مجاني','checkbox',false],['enabled','إتاحته في التطبيق','checkbox',false],['vip_only','خاص بمشتركي VIP','checkbox',false]],async v=>{if(!v.id||!v.label||!v.provider)throw Error('أكمل بيانات النموذج.');await mutate('model_save',v);});
+ const input=form(p,[['id','معرّف النموذج','text',''],['provider','المزوّد','text','OpenRouter'],['label','الاسم الظاهر','text',''],['category','التصنيف','select','text',category],['free_verified','تم التأكد من أن النموذج مجاني','checkbox',false],['enabled','إتاحته في التطبيق','checkbox',false],['vip_only','خاص بمشتركي VIP','checkbox',false]],async v=>{if(!v.id||!v.label||!v.provider)throw Error('أكمل بيانات النموذج.');if(rows.some(m=>m.id===v.id&&m.provider!==v.provider))throw Error('معرّف النموذج مستخدم لدى مزوّد آخر.');await mutate('model_save',v);});
+ const gateway=panel('بوابة FreeLLMAPI الشخصية');
+ gateway.append(node('p','هذا الكتالوج متاح لحساب المالك الرئيسي. تُدار مفاتيح المزوّدين من إعدادات استضافة البوابة. كل نموذج يحتاج اعتمادًا قبل تفعيله في التطبيق.','cc-muted'));
+ const results=node('div');const gatewayStatus=node('p','','cc-muted');gateway.append(gatewayStatus);
+ const callGateway=async body=>{const response=await fetch(server+'/functions/v1/office-run',{method:'POST',headers:{apikey:publicKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(body.action==='freellm-test'?130000:25000)});const result=await response.json();if(!response.ok)throw Error(result.message||'تعذر الاتصال');return result;};
+ const labelStatus={ready:'جاهز',needsKey:'يحتاج مفتاح أو تفعيل',exhausted:'الحصة مستنفدة',unknown:'غير معروف'};
+ gateway.append(btn('تحديث الكتالوج وحالة الاستخدام',async()=>{
+   results.replaceChildren();gatewayStatus.textContent='جاري الاتصال بالبوابة…';
+   try{
+    const response=await callGateway({action:'freellm-catalog'});
+    const list=Array.isArray(response.data)?response.data:[];
+    const stats=Object.entries(response.usage||{}).map(([k,v])=>k+': '+v).join(' • ');
+    gatewayStatus.textContent=list.length+' نموذج • '+list.filter(r=>r.status==='ready').length+' جاهز'+(stats?' • '+stats:'');
+    grid(list,[['النموذج',r=>r.name],['المعرّف',r=>r.id],['المزوّد الحقيقي',r=>r.upstream],['التصنيف',r=>r.category],['الحالة',r=>pill(labelStatus[r.status]||'غير معروف')],['اعتماد مجاني',r=>r.approved?'معتمد':'غير معتمد']],r=>{
+      const choose=btn('اختيار',()=>{
+        if(rows.some(m=>m.id===r.id&&m.provider!=='FreeLLMAPI'))throw Error('المعرّف مستخدم بالفعل لدى مزوّد آخر. لن يتم استبداله.');
+        input.id.value=r.id;input.label.value=r.name;input.provider.value='FreeLLMAPI';input.category.value=['text','image','audio','video'].includes(r.category)?r.category:'text';
+        input.free_verified.checked=Boolean(r.approved);input.enabled.checked=false;input.vip_only.checked=false;p.scrollIntoView({behavior:'smooth'});lastDirty=true;
+      });
+      const test=btn('اختبار حقيقي',async()=>{if(!r.approved||r.status!=='ready')throw Error('اعتمد النموذج واضبط المفتاح أولًا.');const answer=await callGateway({action:'freellm-test',model:r.id});gatewayStatus.textContent=r.name+' • '+(answer.healthy?'نجح الفحص':'فشل الفحص');});
+      test.disabled=!r.approved||r.status!=='ready';return rowActions(choose,test);
+    },results);
+   }catch(e){gatewayStatus.textContent='تعذر الاتصال: '+e.message;throw e;}
+ }));gateway.append(results);
  const search=panel('استكشاف النماذج المجانية على OpenRouter');
  search.append(btn('جلب الكتالوج المجاني',async()=>{const response=await fetch('https://openrouter.ai/api/v1/models',{credentials:'omit',signal:AbortSignal.timeout(20000)});if(!response.ok)throw Error('تعذر جلب الكتالوج');const data=await response.json();const free=(data.data||[]).filter(m=>m.pricing&&Object.values(m.pricing).every(v=>v!==null&&String(v).trim()!==''&&Number(v)===0));
  const output=node('div');search.append(output);grid(free.map(m=>({id:m.id,name:m.name,output:m.architecture?.output_modalities?.join(', ')||'text'})),[['النموذج',r=>r.name],['المعرّف',r=>r.id],['المخرجات',r=>r.output]],r=>btn('اختيار',()=>{input.id.value=r.id;input.label.value=r.name;input.provider.value='OpenRouter';input.category.value=r.output.includes('image')?'image':'text';input.free_verified.checked=true;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),output);}));
