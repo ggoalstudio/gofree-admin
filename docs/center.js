@@ -118,7 +118,7 @@ const sections={
  const api=body=>request('/functions/v1/office-run',{token:session?.access_token,body});
  const [data,users]=await Promise.all([api({action:'provider-keys-list',includeGrants:true}),read('users')]);
  const p=panel('مفاتيح المزوّدين');
- p.append(node('p','اختار المزوّد وأضف مفتاح API مباشرة. يظهر خيار منح الصلاحية للمزوّدين المتاح تشغيلهم من GO~FREE.','cc-muted'));
+ p.append(node('p','اختر المزوّد واحفظ مفتاحه. للمزوّدين الداعمين، اختر «ربط ببوابة Render» عند الحفظ أو من الاتصال المحفوظ.','cc-muted'));
  const availableUsers=users.filter(u=>!u.suspended&&u.verified&&u.id!==session?.user?.id);
  const known=new Map(data.providers.map(v=>[v.id,v]));
  const counts=new Map();
@@ -145,9 +145,12 @@ const sections={
    const [keyField,key]=field('مفتاح API','password');key.required=true;key.maxLength=1024;key.dir='ltr';key.autocomplete='off';
    const [accountField,account]=field('معرّف حساب Cloudflare','text');account.required=Boolean(provider.accountId);account.maxLength=32;account.dir='ltr';
    const save=node('button','حفظ مفتاح API');save.type='submit';
+   const [renderField,renderLink]=field('ربط ببوابة Render','checkbox');
    entry.append(labelField);
    if(provider.accountId)entry.append(accountField);
-   entry.append(keyField,save);
+   entry.append(keyField);
+   if(provider.render)entry.append(renderField);
+   entry.append(save);
    entry.oninput=()=>lastDirty=true;
    entry.onsubmit=async event=>{
     event.preventDefault();
@@ -155,15 +158,16 @@ const sections={
     save.disabled=true;byProvider.disabled=true;busyAction=true;
     try{
      const result=await api({action:'provider-key-save',provider:provider.id,key:key.value,
-      label:label.value,...(provider.accountId?{accountId:account.value}:{})});
+      label:label.value,render:provider.render===true&&renderLink.checked,...(provider.accountId?{accountId:account.value}:{})});
      key.value='';lastDirty=false;
-     message(result.verified?'تم التحقق من المفتاح وحفظه.':'تم حفظ المفتاح مشفّرًا. تشغيل نماذجه يحتاج دعم المسار واعتماد النموذج.');
+     message(provider.render&&renderLink.checked?'تم حفظ المفتاح. بوابة Render هتستلمه في التحديث القادم.'
+       :result.verified?'تم التحقق من المفتاح وحفظه.':'تم حفظ المفتاح مشفّرًا. تشغيل نماذجه يحتاج دعم المسار واعتماد النموذج.');
      if(entry.isConnected)await show(true);
     }catch(error){if(entry.isConnected)message(error.message,true);}
     finally{save.disabled=false;byProvider.disabled=false;busyAction=false;}
    };
    details.append(entry);
-   if(!provider.runnable)details.append(node('p','حفظ المفتاح يربطه بحسابك. تشغيل النماذج يحتاج مسارًا معتمدًا.', 'cc-muted'));
+   if(!provider.runnable&&!provider.render)details.append(node('p','حفظ المفتاح يربطه بحسابك. تشغيل النماذج يحتاج مسارًا معتمدًا.', 'cc-muted'));
    if(provider.keyless)details.append(node('p','المفتاح اختياري للمسارات التي تدعم الاستخدام بدون حساب.','cc-muted'));
   }
   if(provider.oauth||(!provider.manual&&provider.id==='openrouter'&&provider.runnable)){
@@ -192,6 +196,21 @@ const sections={
   for(const key of mine){
    const group=node('div','','cc-panel');
    group.append(node('h4',key.label));
+   if(provider.render){
+     const state=node('p',key.render_enabled?'الربط مفعّل. افحص الحالة للتأكد من استلام المفتاح.':'الربط غير مفعّل.','cc-muted');
+     state.setAttribute('role','status');
+     group.append(state,btn(key.render_enabled?'إيقاف الربط ببوابة Render':'ربط ببوابة Render',async()=>{
+       await api({action:'provider-key-render-link',keyId:key.id,enabled:!key.render_enabled});
+       message(key.render_enabled?'اتوقف الربط. Render هيطبّق الإيقاف في التحديث القادم.':'اتفعّل الربط. Render هتستلم المفتاح في التحديث القادم.');
+       await show(true);
+     }),btn('فحص حالة Render',async()=>{
+       const result=await api({action:'provider-key-render-status'});
+       const imported=result.keys?.find(row=>row.id===key.id);
+       state.textContent=imported
+         ?imported.status==='healthy'?'Render استلم المفتاح والمزوّد قبله.':key.render_enabled?'Render استلم المفتاح. فحص المزوّد لسه ما أكدش صلاحيته.':'Render لسه بيطبّق إيقاف الربط.'
+         :key.render_enabled?'Render لسه ما استلمش المفتاح. افحص بعد التحديث القادم.':'المفتاح غير مستخدم في Render.';
+     }));
+   }
    if(provider.check)group.append(btn('فحص المفتاح',async()=>{
     await api({action:'provider-key-check',keyId:key.id});message('المزوّد قبل المفتاح.');
    }));
