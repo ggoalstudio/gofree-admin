@@ -4,7 +4,7 @@
 const root=$('center'),nav=document.querySelector('#dashboard nav');
 const items=[
  ['overview','◈','نظرة عامة'],['requests','●','الطلبات'],['invite','✉','الدعوات'],['members','♙','المستخدمون'],
- ['devices','▣','الأجهزة'],['vip','★','اشتراكات VIP'],['models','✦','النماذج'],['social','↗','النشر والمتابعة'],
+ ['devices','▣','الأجهزة'],['vip','★','اشتراكات VIP'],['models','✦','النماذج'],['provider-keys','🔑','مفاتيح المزوّدين'],['social','↗','النشر والمتابعة'],
  ['releases','⬇','الإصدارات'],['downloads','◎','موقع التنزيلات'],['backups','▤','النسخ الاحتياطية'],
  ['library','▧','المستودع'],['settings','⚙','إعدادات التطبيق'],['reports','▥','التقارير'],['support','✆','الدعم'],['audit','▩','سجل الأمان']
 ];
@@ -15,7 +15,7 @@ const read=section=>request('/rest/v1/rpc/go_control_read',{token:session?.acces
 const mutate=(action,data)=>request('/rest/v1/rpc/go_control_change',{token:session?.access_token,body:{p_action:action,p_data:data}});
 const safeUrl=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch{return '';}};
 let sync,route='',loadSeq=0,loadingView=false,lastDirty=false,busyAction=false,queuedView=false;
-let browsingModelCatalog=false;
+let browsingModelCatalog=false, selectedCredentialProvider='openrouter';
 function btn(label,fn,cls='secondary'){const b=node('button',label,cls);b.type='button';b.onclick=async()=>{
  if(b.disabled)return;b.disabled=true;
  try{await fn(b);}catch(e){message(e.message||'تعذر تنفيذ الطلب',true);}finally{b.disabled=false;}
@@ -70,6 +70,111 @@ const sections={
  if(r.status==='pending'){const bonus=node('input');bonus.type='number';bonus.min=1;bonus.max=1000000;bonus.value=100;bonus.setAttribute('aria-label','الحصة الإضافية');const days=node('input');days.type='number';days.min=1;days.max=365;days.value=30;days.setAttribute('aria-label','المدة بالأيام');
  const d=node('div');d.append(bonus,days,rowActions(btn('قبول',()=>confirmAction('تفعيل VIP بالرصيد والمدة المحددين؟','vip_decide',{user_id:r.user_id,approve:true,bonus:Number(bonus.value),days:Number(days.value)})),btn('رفض',()=>confirmAction('رفض طلب VIP؟','vip_decide',{user_id:r.user_id,approve:false}))));return d;}
  return r.status==='approved'?rowActions(btn('إلغاء الاشتراك',()=>confirmAction('إلغاء اشتراك VIP؟','vip_revoke',{user_id:r.user_id}))):node('span','—');});},
+ async 'provider-keys'(){
+ const api=body=>request('/functions/v1/office-run',{token:session?.access_token,body});
+ const [data,users]=await Promise.all([api({action:'provider-keys-list',includeGrants:true}),read('users')]);
+ const p=panel('مفاتيح المزوّدين');
+ p.append(node('p','اختار المزوّد وأضف مفتاح API مباشرة. يظهر خيار منح الصلاحية للمزوّدين المتاح تشغيلهم من GO~FREE.','cc-muted'));
+ const availableUsers=users.filter(u=>!u.suspended&&u.verified&&u.id!==session?.user?.id);
+ const known=new Map(data.providers.map(v=>[v.id,v]));
+ const counts=new Map();
+ const discovered=await api({action:'freellm-catalog'}).catch(()=>null);
+ for(const model of discovered?.data||[]){
+  const routes=model.platforms?.length?model.platforms:[model.upstream];
+  for(const id of routes){
+   if(!id||id==='freellmapi')continue;
+   counts.set(id,(counts.get(id)||0)+1);
+   if(!known.has(id))known.set(id,{id,runnable:false});
+  }
+ }
+ for(const row of data.mine)if(!known.has(row.provider))known.set(row.provider,{id:row.provider,runnable:false});
+ const [providerField,byProvider]=field('المزوّد','select','',[]),details=node('div');
+ p.append(providerField,details);
+ const displayName=provider=>provider.label||({openrouter:'OpenRouter',groq:'Groq',google:'Gemini',cloudflare:'Cloudflare'}[provider.id]||provider.id);
+ const names=new Map(availableUsers.map(u=>[u.id,u.email]));
+ function showProvider(provider){
+  selectedCredentialProvider=provider.id;
+  details.replaceChildren(node('h4',displayName(provider)));
+  if(provider.manual){
+   const entry=node('form','','cc-form');
+   const [labelField,label]=field('اسم الاتصال (اختياري)','text');label.maxLength=80;
+   const [keyField,key]=field('مفتاح API','password');key.required=true;key.maxLength=1024;key.dir='ltr';key.autocomplete='off';
+   const [accountField,account]=field('معرّف حساب Cloudflare','text');account.required=Boolean(provider.accountId);account.maxLength=32;account.dir='ltr';
+   const save=node('button','حفظ مفتاح API');save.type='submit';
+   entry.append(labelField);
+   if(provider.accountId)entry.append(accountField);
+   entry.append(keyField,save);
+   entry.oninput=()=>lastDirty=true;
+   entry.onsubmit=async event=>{
+    event.preventDefault();
+    if(save.disabled||!key.value.trim())return;
+    save.disabled=true;byProvider.disabled=true;busyAction=true;
+    try{
+     const result=await api({action:'provider-key-save',provider:provider.id,key:key.value,
+      label:label.value,...(provider.accountId?{accountId:account.value}:{})});
+     key.value='';lastDirty=false;
+     message(result.verified?'تم التحقق من المفتاح وحفظه.':'تم حفظ المفتاح مشفّرًا. تشغيل نماذجه يحتاج دعم المسار واعتماد النموذج.');
+     if(entry.isConnected)await show(true);
+    }catch(error){if(entry.isConnected)message(error.message,true);}
+    finally{save.disabled=false;byProvider.disabled=false;busyAction=false;}
+   };
+   details.append(entry);
+   if(!provider.runnable)details.append(node('p','حفظ المفتاح يربطه بحسابك. تشغيل النماذج يحتاج مسارًا معتمدًا.', 'cc-muted'));
+   if(provider.keyless)details.append(node('p','المفتاح اختياري للمسارات التي تدعم الاستخدام بدون حساب.','cc-muted'));
+  }
+  if(provider.oauth||(!provider.manual&&provider.id==='openrouter'&&provider.runnable)){
+   const [caption,label]=field('اسم الاتصال (اختياري)','text');label.maxLength=80;details.append(caption);
+   details.append(btn('ربط حساب جديد',async()=>{
+    const popup=window.open('about:blank','_blank');
+    try{
+     lastDirty=true;
+     const result=await api({action:'provider-key-oauth-start',provider:provider.id,label:label.value});
+     const target=new URL(result.url);if(target.origin!=='https://openrouter.ai')throw Error('رابط التفويض غير صالح');
+     if(!popup)throw Error('اسمح بفتح نافذة الربط في المتصفح.');
+     popup.opener=null;popup.location.href=target.href;
+     status.textContent='أكمل الموافقة في نافذة OpenRouter. بنحدّث مفاتيحك تلقائيًا.';
+     for(let attempt=0;attempt<100&&details.isConnected;attempt++){
+      await new Promise(resolve=>setTimeout(resolve,3000));
+      const answer=await api({action:'provider-key-oauth-status',keyId:result.keyId});
+      if(answer.connected){lastDirty=false;await show(true);return;}
+      if(popup.closed)break;
+     }
+     status.textContent='لو انتهيت من الموافقة، حدّث الصفحة لعرض الاتصال.';
+    }catch(err){popup?.close();throw err;}finally{lastDirty=false;}
+   }));
+  }
+  const status=node('p','','cc-muted');details.append(status);
+  const mine=data.mine.filter(k=>k.provider===provider.id);
+  for(const key of mine){
+   const group=node('div','','cc-panel');
+   group.append(node('h4',key.label));
+   if(provider.check)group.append(btn('فحص المفتاح',async()=>{
+    await api({action:'provider-key-check',keyId:key.id});message('المزوّد قبل المفتاح.');
+   }));
+   const callAndUpdate=async(action,userId)=>{await api({action,keyId:key.id,userId});await show(true);};
+   if(provider.runnable){
+    const [caption,pick]=field('امنح مستخدمًا صلاحية الاستخدام','select','',userOptions(availableUsers));
+    group.append(caption,btn('منح صلاحية',async()=>{if(!pick.value)throw Error('اختر المستخدم أولًا.');await callAndUpdate('provider-key-grant',pick.value);}));
+   }
+   for(const grant of data.grants.filter(g=>g.keyId===key.id)){
+    group.append(rowActions(node('span',names.get(grant.userId)||grant.userId),
+      btn('سحب الصلاحية',()=>callAndUpdate('provider-key-revoke',grant.userId))));
+   }
+   group.append(btn('إزالة الاتصال',async()=>{if(await confirmChange('إزالة الاتصال وسحب صلاحيات استخدامه؟'))await callAndUpdate('provider-key-remove');}));
+   details.append(group);
+  }
+  if(!mine.length)details.append(node('p','لا توجد اتصالات لهذا المزوّد.','cc-muted'));
+ }
+ const selected=Array.from(known.values()).sort((a,b)=>displayName(a).localeCompare(displayName(b)));
+ for(const provider of selected){
+  const name=displayName(provider);
+  const option=node('option',counts.has(provider.id)?name+' ('+counts.get(provider.id)+')':name);
+  option.value=provider.id;byProvider.append(option);
+ }
+ const initial=known.get(selectedCredentialProvider)||selected[0];
+ if(initial){byProvider.value=initial.id;showProvider(initial);}
+ byProvider.onchange=()=>{lastDirty=false;showProvider(known.get(byProvider.value));};
+ },
  async models(){const rows=await read('models');const p=panel('إضافة أو تعديل نموذج');
  p.append(node('p','الكتالوج في التطبيق فارغ إلى أن يتم نشر نموذج من هنا. تأكد من مجانية النموذج وإتاحته لدى المزوّد.','cc-muted'));
  const category=[['text','نصوص'],['image','صور'],['video','فيديو'],['audio','صوت'],['animation','أنيميشن'],['cartoon','كرتون'],['tracking','متابعة الأعمال']];
@@ -88,7 +193,7 @@ const sections={
     const stats=Object.entries(response.usage||{}).map(([k,v])=>k+': '+v).join(' • ');
     gatewayStatus.textContent=list.length+' نموذج • '+list.filter(r=>r.status==='ready').length+' جاهز'+(stats?' • '+stats:'');
     results.replaceChildren();
-    grid(list,[['النموذج',r=>r.name],['المعرّف',r=>r.id],['المزوّد الحقيقي',r=>r.upstream],['التصنيف',r=>r.category],['الحالة',r=>pill(labelStatus[r.status]||'غير معروف')],['اعتماد مجاني',r=>r.approved?'معتمد':'غير معتمد']],r=>{
+    grid(list,[['النموذج',r=>r.name],['المعرّف',r=>r.id],['المزوّدون',r=>r.platforms?.length?r.platforms.join('، '):r.upstream],['التصنيف',r=>r.category],['الحالة',r=>pill(labelStatus[r.status]||'غير معروف')],['اعتماد مجاني',r=>r.approved?'معتمد':'غير معتمد']],r=>{
       const choose=btn('اختيار',()=>{
         if(rows.some(m=>m.id===r.id&&m.provider!=='FreeLLMAPI'))throw Error('المعرّف مستخدم بالفعل لدى مزوّد آخر. لن يتم استبداله.');
         input.id.value=r.id;input.label.value=r.name;input.provider.value='FreeLLMAPI';input.category.value=['text','image','audio','video'].includes(r.category)?r.category:'text';
@@ -101,7 +206,7 @@ const sections={
  }));gateway.append(results);
  const search=panel('استكشاف النماذج المجانية على OpenRouter');
  const output=node('div');
- search.append(btn('جلب الكتالوج المجاني',async()=>{browsingModelCatalog=true;const response=await fetch('https://openrouter.ai/api/v1/models',{credentials:'omit',signal:AbortSignal.timeout(20000)});if(!response.ok)throw Error('تعذر جلب الكتالوج');const data=await response.json();const free=(data.data||[]).filter(m=>m.pricing&&Object.values(m.pricing).every(v=>v!==null&&String(v).trim()!==''&&Number(v)===0));
+ search.append(btn('جلب الكتالوج المجاني',async()=>{browsingModelCatalog=true;const data=await callGateway({action:'openrouter-catalog'});const free=data.data||[];
  output.replaceChildren();grid(free.map(m=>({id:m.id,name:m.name,output:m.architecture?.output_modalities?.join(', ')||'text'})),[['النموذج',r=>r.name],['المعرّف',r=>r.id],['المخرجات',r=>r.output]],r=>btn('اختيار',()=>{input.id.value=r.id;input.label.value=r.name;input.provider.value='OpenRouter';input.category.value=r.output.includes('image')?'image':'text';input.free_verified.checked=true;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),output);}));search.append(output);
  grid(rows,[['النموذج',r=>r.label],['المزوّد',r=>r.provider],['التصنيف',r=>r.category],['الظهور',r=>pill(r.control_published&&r.enabled&&!r.retired_at?'مفعّل':'غير منشور')],['الفحص',r=>r.healthy===true?pill('healthy'):r.healthy===false?pill('failed'):'غير مختبر']],r=>rowActions(btn('تعديل',()=>{for(const k of ['id','provider','label','category'])input[k].value=r[k];input.free_verified.checked=r.free_verified;input.enabled.checked=r.enabled&&r.control_published;input.vip_only.checked=r.control_vip_only;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),btn('إزالة من التطبيق',()=>confirmAction('إيقاف النموذج وإخفاؤه مع الحفاظ على السجل؟','model_disable',{id:r.id}))))},
  async social(){const d=await read('social');const p=panel('الاتصالات المسجلة');grid(d.connections||[],[['المنصة',r=>r.provider],['الحسابات المرتبطة',r=>r.connected_accounts]],null,p);const h=panel('سجل النشر');grid(d.publications||[],[['المستخدم',r=>r.email],['المنصة',r=>r.provider],['العنوان',r=>r.title],['الحالة',r=>pill(r.status)],['آخر تحديث',r=>date(r.updated_at)]],null,h);},
@@ -161,7 +266,6 @@ function startSync(){
  if(!session)return;
  sync?.stop();sync=GoControlSync({url:server,key:publicKey,getSession:()=>session,onChange:async()=>{
   if(!session||busyAction||loadingView||lastDirty||document.querySelector('dialog[open]'))return;
-  // The catalog, filters and paging belong to the current view. A live reload would discard them.
   if(current()==='models'&&browsingModelCatalog)return;
   if(oldIds.includes(current())){await load().catch(()=>{});}
   await show(true);
