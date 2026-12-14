@@ -15,6 +15,7 @@ const read=section=>request('/rest/v1/rpc/go_control_read',{token:session?.acces
 const mutate=(action,data)=>request('/rest/v1/rpc/go_control_change',{token:session?.access_token,body:{p_action:action,p_data:data}});
 const safeUrl=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch{return '';}};
 let sync,route='',loadSeq=0,loadingView=false,lastDirty=false,busyAction=false,queuedView=false;
+let browsingModelCatalog=false;
 function btn(label,fn,cls='secondary'){const b=node('button',label,cls);b.type='button';b.onclick=async()=>{
  if(b.disabled)return;b.disabled=true;
  try{await fn(b);}catch(e){message(e.message||'تعذر تنفيذ الطلب',true);}finally{b.disabled=false;}
@@ -79,12 +80,14 @@ const sections={
  const callGateway=async body=>{const response=await fetch(server+'/functions/v1/office-run',{method:'POST',headers:{apikey:publicKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(body.action==='freellm-test'?130000:25000)});const result=await response.json();if(!response.ok)throw Error(result.message||'تعذر الاتصال');return result;};
  const labelStatus={ready:'جاهز',needsKey:'يحتاج مفتاح أو تفعيل',exhausted:'الحصة مستنفدة',unknown:'غير معروف'};
  gateway.append(btn('تحديث الكتالوج وحالة الاستخدام',async()=>{
-   results.replaceChildren();gatewayStatus.textContent='جاري الاتصال بالبوابة…';
+   browsingModelCatalog=true;
+   gatewayStatus.textContent='جاري الاتصال بالبوابة…';
    try{
     const response=await callGateway({action:'freellm-catalog'});
     const list=Array.isArray(response.data)?response.data:[];
     const stats=Object.entries(response.usage||{}).map(([k,v])=>k+': '+v).join(' • ');
     gatewayStatus.textContent=list.length+' نموذج • '+list.filter(r=>r.status==='ready').length+' جاهز'+(stats?' • '+stats:'');
+    results.replaceChildren();
     grid(list,[['النموذج',r=>r.name],['المعرّف',r=>r.id],['المزوّد الحقيقي',r=>r.upstream],['التصنيف',r=>r.category],['الحالة',r=>pill(labelStatus[r.status]||'غير معروف')],['اعتماد مجاني',r=>r.approved?'معتمد':'غير معتمد']],r=>{
       const choose=btn('اختيار',()=>{
         if(rows.some(m=>m.id===r.id&&m.provider!=='FreeLLMAPI'))throw Error('المعرّف مستخدم بالفعل لدى مزوّد آخر. لن يتم استبداله.');
@@ -97,8 +100,9 @@ const sections={
    }catch(e){gatewayStatus.textContent='تعذر الاتصال: '+e.message;throw e;}
  }));gateway.append(results);
  const search=panel('استكشاف النماذج المجانية على OpenRouter');
- search.append(btn('جلب الكتالوج المجاني',async()=>{const response=await fetch('https://openrouter.ai/api/v1/models',{credentials:'omit',signal:AbortSignal.timeout(20000)});if(!response.ok)throw Error('تعذر جلب الكتالوج');const data=await response.json();const free=(data.data||[]).filter(m=>m.pricing&&Object.values(m.pricing).every(v=>v!==null&&String(v).trim()!==''&&Number(v)===0));
- const output=node('div');search.append(output);grid(free.map(m=>({id:m.id,name:m.name,output:m.architecture?.output_modalities?.join(', ')||'text'})),[['النموذج',r=>r.name],['المعرّف',r=>r.id],['المخرجات',r=>r.output]],r=>btn('اختيار',()=>{input.id.value=r.id;input.label.value=r.name;input.provider.value='OpenRouter';input.category.value=r.output.includes('image')?'image':'text';input.free_verified.checked=true;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),output);}));
+ const output=node('div');
+ search.append(btn('جلب الكتالوج المجاني',async()=>{browsingModelCatalog=true;const response=await fetch('https://openrouter.ai/api/v1/models',{credentials:'omit',signal:AbortSignal.timeout(20000)});if(!response.ok)throw Error('تعذر جلب الكتالوج');const data=await response.json();const free=(data.data||[]).filter(m=>m.pricing&&Object.values(m.pricing).every(v=>v!==null&&String(v).trim()!==''&&Number(v)===0));
+ output.replaceChildren();grid(free.map(m=>({id:m.id,name:m.name,output:m.architecture?.output_modalities?.join(', ')||'text'})),[['النموذج',r=>r.name],['المعرّف',r=>r.id],['المخرجات',r=>r.output]],r=>btn('اختيار',()=>{input.id.value=r.id;input.label.value=r.name;input.provider.value='OpenRouter';input.category.value=r.output.includes('image')?'image':'text';input.free_verified.checked=true;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),output);}));search.append(output);
  grid(rows,[['النموذج',r=>r.label],['المزوّد',r=>r.provider],['التصنيف',r=>r.category],['الظهور',r=>pill(r.control_published&&r.enabled&&!r.retired_at?'مفعّل':'غير منشور')],['الفحص',r=>r.healthy===true?pill('healthy'):r.healthy===false?pill('failed'):'غير مختبر']],r=>rowActions(btn('تعديل',()=>{for(const k of ['id','provider','label','category'])input[k].value=r[k];input.free_verified.checked=r.free_verified;input.enabled.checked=r.enabled&&r.control_published;input.vip_only.checked=r.control_vip_only;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),btn('إزالة من التطبيق',()=>confirmAction('إيقاف النموذج وإخفاؤه مع الحفاظ على السجل؟','model_disable',{id:r.id}))))},
  async social(){const d=await read('social');const p=panel('الاتصالات المسجلة');grid(d.connections||[],[['المنصة',r=>r.provider],['الحسابات المرتبطة',r=>r.connected_accounts]],null,p);const h=panel('سجل النشر');grid(d.publications||[],[['المستخدم',r=>r.email],['المنصة',r=>r.provider],['العنوان',r=>r.title],['الحالة',r=>pill(r.status)],['آخر تحديث',r=>date(r.updated_at)]],null,h);},
  async releases(){const rows=await read('releases');const p=panel('إدارة الإصدار وموعد الإتاحة');p.append(node('p','أدخل رابط APK موقّع ومتاح عبر HTTPS. النشر العام يتزامن مع موقع التنزيلات تلقائيًا؛ VIP يظهر له الإصدار في الموعد المحدد.','cc-muted'));
@@ -142,7 +146,7 @@ async function show(force=false){
  if(!session||$('dashboard').hidden)return;
  if(loadingView){queuedView=true;return;}
  const next=current();if(!force&&next===route)return;
- route=next;lastDirty=false;
+ route=next;lastDirty=false;browsingModelCatalog=false;
  const stamp=++loadSeq;loadingView=true;
  for(const a of nav.querySelectorAll('a'))a.setAttribute('aria-current',a.hash==='#'+next?'page':'false');
  for(const id of oldIds)$(id).hidden=id!==next;
@@ -157,6 +161,8 @@ function startSync(){
  if(!session)return;
  sync?.stop();sync=GoControlSync({url:server,key:publicKey,getSession:()=>session,onChange:async()=>{
   if(!session||busyAction||loadingView||lastDirty||document.querySelector('dialog[open]'))return;
+  // The catalog, filters and paging belong to the current view. A live reload would discard them.
+  if(current()==='models'&&browsingModelCatalog)return;
   if(oldIds.includes(current())){await load().catch(()=>{});}
   await show(true);
  }});
