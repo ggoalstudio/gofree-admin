@@ -15,7 +15,8 @@ const read=section=>request('/rest/v1/rpc/go_control_read',{token:session?.acces
 const mutate=(action,data)=>request('/rest/v1/rpc/go_control_change',{token:session?.access_token,body:{p_action:action,p_data:data}});
 const safeUrl=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch{return '';}};
 let sync,route='',loadSeq=0,loadingView=false,lastDirty=false,busyAction=false,queuedView=false;
-let browsingModelCatalog=false, selectedCredentialProvider='openrouter';
+let selectedCredentialProvider='openrouter';
+const catalogViews=new Map();
 function btn(label,fn,cls='secondary'){const b=node('button',label,cls);b.type='button';b.onclick=async()=>{
  if(b.disabled)return;b.disabled=true;
  try{await fn(b);}catch(e){message(e.message||'تعذر تنفيذ الطلب',true);}finally{b.disabled=false;}
@@ -43,17 +44,60 @@ function panel(title){const p=node('section','','cc-panel');p.append(node('h3',t
 function pill(v){const x=String(v??'—');return node('span',x,'cc-pill '+(/^(approved|نشط|مفعّل|published|healthy|true)$/i.test(x)?'ok':/^(failed|rejected|موقوف|ملغى|false)$/i.test(x)?'bad':'wait'));}
 function rowActions(...buttons){const d=node('div','','cc-actions');d.append(...buttons);return d;}
 async function confirmAction(prompt,action,data){if(!await confirmChange(prompt))return;busyAction=true;try{await mutate(action,data);message('تم تنفيذ التغيير.');lastDirty=false;await show(true);}finally{busyAction=false;}}
-function grid(rows,columns,actions,host=root){
+function grid(rows,columns,actions,host=root,view=null){
  const wrap=node('div','','cc-table-wrap'),filter=node('input');filter.type='search';filter.placeholder='بحث في النتائج…';
  const info=node('span','','cc-muted'),bar=node('div','','cc-filter');bar.append(filter,info);host.append(bar,wrap);
  const table=node('table','','cc-table'),head=node('thead'),tr=node('tr');for(const [title] of columns)tr.append(node('th',title));if(actions)tr.append(node('th','الإجراءات'));
  head.append(tr);table.append(head);const body=node('tbody');table.append(body);wrap.append(table);
- let limit=80;
+ let limit=view?.limit||80;if(view)filter.value=view.filter;
  function paint(){const q=filter.value.toLowerCase();const found=rows.filter(r=>Object.values(r).some(v=>String(v??'').toLowerCase().includes(q)));body.replaceChildren();
  for(const row of found.slice(0,limit)){const line=node('tr');for(const [,fn] of columns){const value=fn(row);const td=node('td');td.append(value instanceof Node?value:node('span',value??'—'));line.append(td);}if(actions){const td=node('td');td.append(actions(row));line.append(td);}body.append(line);}
  info.textContent=found.length+' نتيجة';if(!found.length){const td=node('td','لا توجد نتائج','cc-empty');td.colSpan=columns.length+(actions?1:0);const r=node('tr');r.append(td);body.append(r);}
  more.hidden=found.length<=limit;}
- const more=btn('عرض المزيد',()=>{limit+=80;paint();});host.append(more);filter.oninput=()=>{limit=80;paint();};paint();
+ const more=btn('عرض المزيد',()=>{limit+=80;if(view)view.limit=limit;paint();});host.append(more);filter.oninput=()=>{limit=80;if(view){view.limit=limit;view.filter=filter.value;}paint();};paint();
+}
+function mountModelCatalog(host,owner,action,caption,requestCatalog,columns,actions){
+ const storageKey='gofree-model-catalog-v1:'+owner+':'+action;
+ let view=catalogViews.get(storageKey);
+ if(!view){
+   let saved;
+   try{saved=JSON.parse(localStorage.getItem(storageKey));}catch{}
+   view={rows:Array.isArray(saved?.rows)?saved.rows:[],savedAt:Number(saved?.savedAt)||0,liveAt:0,filter:'',limit:80,pending:null};
+   catalogViews.set(storageKey,view);
+ }
+ const status=node('p','','cc-muted'),results=node('div');
+ status.setAttribute('role','status');
+ const current=()=>host.isConnected&&session?.user?.id===owner;
+ const setStatus=text=>{if(current())status.textContent=text;};
+ function paint(fresh,notice=''){
+   if(!current())return;
+   const detail=view.rows.length
+     ?view.rows.length+' نموذج'+(action==='freellm-catalog'?' • '+view.rows.filter(row=>row.status==='ready').length+' جاهز':'')
+     :'لا توجد نماذج';
+   setStatus(detail+(fresh?'':' • آخر قائمة محفوظة '+date(view.savedAt||null))+(notice?' • '+notice:''));
+   results.replaceChildren();
+   grid(view.rows,columns,row=>actions(row,fresh,setStatus),results,view);
+ }
+ async function refresh(){
+   setStatus(view.rows.length?'جاري التحديث، والقائمة الحالية تظل ظاهرة…':'جاري الاتصال بالبوابة…');
+   if(!view.pending){
+     view.pending=requestCatalog({action}).then(result=>{
+       if(session?.user?.id!==owner)return;
+       if(!Array.isArray(result.data))throw Error('استجابة الكتالوج غير صالحة.');
+       const rows=result.data.filter(r=>typeof r?.id==='string'&&typeof r?.name==='string').map(r=>action==='freellm-catalog'
+         ?{id:r.id,name:r.name,platforms:r.platforms,upstream:r.upstream,category:r.category,status:r.status,approved:r.approved===true}
+         :{id:r.id,name:r.name,output:r.architecture?.output_modalities?.join(', ')||'text'});
+       if(!rows.length&&view.rows.length)throw Error('وصلت قائمة فارغة من المزوّد.');
+       view.rows=rows;view.savedAt=view.liveAt=Date.now();
+       try{localStorage.setItem(storageKey,JSON.stringify({rows,savedAt:view.savedAt}));}catch{}
+     }).finally(()=>{view.pending=null;});
+   }
+   try{await view.pending;paint(true);}
+   catch(e){view.liveAt=0;paint(false,'تعذر التحديث: '+e.message);}
+ }
+ host.append(status,btn(caption,refresh),results);
+ if(view.savedAt)paint(Date.now()-view.liveAt<60000);
+ if(Date.now()-view.liveAt>=60000&&(action==='freellm-catalog'||view.savedAt))void refresh();
 }
 function cards(data){const names={users:'المستخدمون',active_users:'حسابات غير موقوفة',vip:'VIP نشط',pending_vip:'طلبات VIP',models:'نماذج مفعّلة',healthy:'نماذج سليمة بالفحص',publications:'عمليات نشر',failed_publications:'نشر فاشل',pending_requests:'طلبات معلقة',devices:'أجهزة مرتبطة',usage:'عمليات مستهلكة'};
  const g=node('div','','cc-grid');for(const [key,label] of Object.entries(names)){const c=node('article','','cc-stat');c.append(node('span',label,'cc-muted'),node('b',data[key]??0));g.append(c);}root.append(g);}
@@ -175,39 +219,57 @@ const sections={
  if(initial){byProvider.value=initial.id;showProvider(initial);}
  byProvider.onchange=()=>{lastDirty=false;showProvider(known.get(byProvider.value));};
  },
- async models(){const rows=await read('models');const p=panel('إضافة أو تعديل نموذج');
+ async models(){
+ const owner=session?.user?.id;
+ if(!owner)return;
+ let registryUnavailable=false;
+ const rows=await read('models').catch(()=>{registryUnavailable=true;return [];});
+ if(session?.user?.id!==owner)return;
+ if(registryUnavailable)root.append(node('p','تعذر تحديث سجل النماذج المفعّلة. يمكنك مراجعة كتالوج المزوّدين أدناه.','cc-muted'));const p=panel('إضافة أو تعديل نموذج');
  p.append(node('p','الكتالوج في التطبيق فارغ إلى أن يتم نشر نموذج من هنا. تأكد من مجانية النموذج وإتاحته لدى المزوّد.','cc-muted'));
  const category=[['text','نصوص'],['image','صور'],['video','فيديو'],['audio','صوت'],['animation','أنيميشن'],['cartoon','كرتون'],['tracking','متابعة الأعمال']];
  const input=form(p,[['id','معرّف النموذج','text',''],['provider','المزوّد','text','OpenRouter'],['label','الاسم الظاهر','text',''],['category','التصنيف','select','text',category],['free_verified','تم التأكد من أن النموذج مجاني','checkbox',false],['enabled','إتاحته في التطبيق','checkbox',false],['vip_only','خاص بمشتركي VIP','checkbox',false]],async v=>{if(!v.id||!v.label||!v.provider)throw Error('أكمل بيانات النموذج.');if(rows.some(m=>m.id===v.id&&m.provider!==v.provider))throw Error('معرّف النموذج مستخدم لدى مزوّد آخر.');await mutate('model_save',v);});
+ const callGateway=async body=>{
+   const token=session?.user?.id===owner?session.access_token:null;
+   if(!token)throw Error('سجّل الدخول من جديد.');
+   const response=await fetch(server+'/functions/v1/office-run',{method:'POST',headers:{apikey:publicKey,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(body.action==='freellm-test'?130000:25000)});
+   const result=await response.json();
+   if(!response.ok)throw Error(result.message||'تعذر الاتصال');
+   return result;
+ };
  const gateway=panel('بوابة FreeLLMAPI الشخصية');
- gateway.append(node('p','هذا الكتالوج متاح لحساب المالك الرئيسي. تُدار مفاتيح المزوّدين من إعدادات استضافة البوابة. كل نموذج يحتاج اعتمادًا قبل تفعيله في التطبيق.','cc-muted'));
- const results=node('div');const gatewayStatus=node('p','','cc-muted');gateway.append(gatewayStatus);
- const callGateway=async body=>{const response=await fetch(server+'/functions/v1/office-run',{method:'POST',headers:{apikey:publicKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(body.action==='freellm-test'?130000:25000)});const result=await response.json();if(!response.ok)throw Error(result.message||'تعذر الاتصال');return result;};
  const labelStatus={ready:'جاهز',needsKey:'يحتاج مفتاح أو تفعيل',exhausted:'الحصة مستنفدة',unknown:'غير معروف'};
- gateway.append(btn('تحديث الكتالوج وحالة الاستخدام',async()=>{
-   browsingModelCatalog=true;
-   gatewayStatus.textContent='جاري الاتصال بالبوابة…';
-   try{
-    const response=await callGateway({action:'freellm-catalog'});
-    const list=Array.isArray(response.data)?response.data:[];
-    const stats=Object.entries(response.usage||{}).map(([k,v])=>k+': '+v).join(' • ');
-    gatewayStatus.textContent=list.length+' نموذج • '+list.filter(r=>r.status==='ready').length+' جاهز'+(stats?' • '+stats:'');
-    results.replaceChildren();
-    grid(list,[['النموذج',r=>r.name],['المعرّف',r=>r.id],['المزوّدون',r=>r.platforms?.length?r.platforms.join('، '):r.upstream],['التصنيف',r=>r.category],['الحالة',r=>pill(labelStatus[r.status]||'غير معروف')],['اعتماد مجاني',r=>r.approved?'معتمد':'غير معتمد']],r=>{
-      const choose=btn('اختيار',()=>{
-        if(rows.some(m=>m.id===r.id&&m.provider!=='FreeLLMAPI'))throw Error('المعرّف مستخدم بالفعل لدى مزوّد آخر. لن يتم استبداله.');
-        input.id.value=r.id;input.label.value=r.name;input.provider.value='FreeLLMAPI';input.category.value=['text','image','audio','video'].includes(r.category)?r.category:'text';
-        input.free_verified.checked=Boolean(r.approved);input.enabled.checked=false;input.vip_only.checked=false;p.scrollIntoView({behavior:'smooth'});lastDirty=true;
-      });
-      const test=btn('اختبار حقيقي',async()=>{if(!r.approved||r.status!=='ready')throw Error('اعتمد النموذج واضبط المفتاح أولًا.');const answer=await callGateway({action:'freellm-test',model:r.id});gatewayStatus.textContent=r.name+' • '+(answer.healthy?'نجح الفحص':'فشل الفحص');});
-      test.disabled=!r.approved||r.status!=='ready';return rowActions(choose,test);
-    },results);
-   }catch(e){gatewayStatus.textContent='تعذر الاتصال: '+e.message;throw e;}
- }));gateway.append(results);
+ mountModelCatalog(gateway,owner,'freellm-catalog','تحديث الكتالوج وحالة الاستخدام',callGateway,
+   [['النموذج',r=>r.name],['المعرّف',r=>r.id],['المزوّدون',r=>r.platforms?.length?r.platforms.join('، '):r.upstream],['التصنيف',r=>r.category],['الحالة',r=>pill(labelStatus[r.status]||'غير معروف')],['اعتماد مجاني',r=>r.approved?'معتمد':'غير معتمد']],
+   (r,fresh,setStatus)=>{
+     const choose=btn('اختيار',()=>{
+       if(registryUnavailable)throw Error('حدّث سجل النماذج أولًا للتحقق من المعرّف.');
+       if(rows.some(m=>m.id===r.id&&m.provider!=='FreeLLMAPI'))throw Error('المعرّف مستخدم بالفعل لدى مزوّد آخر. لن يتم استبداله.');
+       input.id.value=r.id;input.label.value=r.name;input.provider.value='FreeLLMAPI';input.category.value=['text','image','audio','video'].includes(r.category)?r.category:'text';
+       input.free_verified.checked=Boolean(r.approved);input.enabled.checked=false;input.vip_only.checked=false;p.scrollIntoView({behavior:'smooth'});lastDirty=true;
+     });
+     const test=btn('اختبار حقيقي',async()=>{
+       if(busyAction)return;
+       busyAction=true;
+       try{
+         const answer=await callGateway({action:'freellm-test',model:r.id});
+         setStatus(r.name+' • '+(answer.healthy?'نجح الفحص':'فشل الفحص'));
+       }finally{busyAction=false;}
+     });
+     choose.disabled=!fresh||registryUnavailable;
+     test.disabled=!fresh||!r.approved||r.status!=='ready';
+     return rowActions(choose,test);
+   });
  const search=panel('استكشاف النماذج المجانية على OpenRouter');
- const output=node('div');
- search.append(btn('جلب الكتالوج المجاني',async()=>{browsingModelCatalog=true;const data=await callGateway({action:'openrouter-catalog'});const free=data.data||[];
- output.replaceChildren();grid(free.map(m=>({id:m.id,name:m.name,output:m.architecture?.output_modalities?.join(', ')||'text'})),[['النموذج',r=>r.name],['المعرّف',r=>r.id],['المخرجات',r=>r.output]],r=>btn('اختيار',()=>{input.id.value=r.id;input.label.value=r.name;input.provider.value='OpenRouter';input.category.value=r.output.includes('image')?'image':'text';input.free_verified.checked=true;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),output);}));search.append(output);
+ mountModelCatalog(search,owner,'openrouter-catalog','جلب الكتالوج المجاني',callGateway,
+   [['النموذج',r=>r.name],['المعرّف',r=>r.id],['المخرجات',r=>r.output]],(r,fresh)=>{
+     const choose=btn('اختيار',()=>{
+       if(registryUnavailable)throw Error('حدّث سجل النماذج أولًا للتحقق من المعرّف.');
+       input.id.value=r.id;input.label.value=r.name;input.provider.value='OpenRouter';input.category.value=r.output.includes('image')?'image':'text';input.free_verified.checked=true;input.enabled.checked=false;input.vip_only.checked=false;lastDirty=true;
+     });
+     choose.disabled=!fresh||registryUnavailable;
+     return choose;
+   });
  grid(rows,[['النموذج',r=>r.label],['المزوّد',r=>r.provider],['التصنيف',r=>r.category],['الظهور',r=>pill(r.control_published&&r.enabled&&!r.retired_at?'مفعّل':'غير منشور')],['الفحص',r=>r.healthy===true?pill('healthy'):r.healthy===false?pill('failed'):'غير مختبر']],r=>rowActions(btn('تعديل',()=>{for(const k of ['id','provider','label','category'])input[k].value=r[k];input.free_verified.checked=r.free_verified;input.enabled.checked=r.enabled&&r.control_published;input.vip_only.checked=r.control_vip_only;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),btn('إزالة من التطبيق',()=>confirmAction('إيقاف النموذج وإخفاؤه مع الحفاظ على السجل؟','model_disable',{id:r.id}))))},
  async social(){const d=await read('social');const p=panel('الاتصالات المسجلة');grid(d.connections||[],[['المنصة',r=>r.provider],['الحسابات المرتبطة',r=>r.connected_accounts]],null,p);const h=panel('سجل النشر');grid(d.publications||[],[['المستخدم',r=>r.email],['المنصة',r=>r.provider],['العنوان',r=>r.title],['الحالة',r=>pill(r.status)],['آخر تحديث',r=>date(r.updated_at)]],null,h);},
  async releases(){const rows=await read('releases');const p=panel('إدارة الإصدار وموعد الإتاحة');p.append(node('p','أدخل رابط APK موقّع ومتاح عبر HTTPS. النشر العام يتزامن مع موقع التنزيلات تلقائيًا؛ VIP يظهر له الإصدار في الموعد المحدد.','cc-muted'));
@@ -251,7 +313,7 @@ async function show(force=false){
  if(!session||$('dashboard').hidden)return;
  if(loadingView){queuedView=true;return;}
  const next=current();if(!force&&next===route)return;
- route=next;lastDirty=false;browsingModelCatalog=false;
+ route=next;lastDirty=false;
  const stamp=++loadSeq;loadingView=true;
  for(const a of nav.querySelectorAll('a'))a.setAttribute('aria-current',a.hash==='#'+next?'page':'false');
  for(const id of oldIds)$(id).hidden=id!==next;
@@ -266,7 +328,6 @@ function startSync(){
  if(!session)return;
  sync?.stop();sync=GoControlSync({url:server,key:publicKey,getSession:()=>session,onChange:async()=>{
   if(!session||busyAction||loadingView||lastDirty||document.querySelector('dialog[open]'))return;
-  if(current()==='models'&&browsingModelCatalog)return;
   if(oldIds.includes(current())){await load().catch(()=>{});}
   await show(true);
  }});
@@ -274,6 +335,6 @@ function startSync(){
 nav.replaceChildren(...items.map(([id,icon,label])=>{const a=node('a',icon+'  '+label);a.href='#'+id;return a;}));
 window.addEventListener('hashchange',()=>show());
 document.addEventListener('control-dashboard-loaded',()=>{if(!sync&&session)startSync();setTimeout(()=>show(true),0);});
-const previousSignout=$('signout').onclick;$('signout').onclick=async()=>{sync?.stop();sync=null;root.replaceChildren();route='';await previousSignout();};
+const previousSignout=$('signout').onclick;$('signout').onclick=async()=>{sync?.stop();sync=null;catalogViews.clear();root.replaceChildren();route='';await previousSignout();};
 })()
 if('serviceWorker' in navigator&&location.protocol==='https:'&&location.hostname!=='appassets.androidplatform.net')navigator.serviceWorker.register('./service-worker.js').catch(()=>{});
