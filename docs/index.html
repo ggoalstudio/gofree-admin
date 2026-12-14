@@ -27,7 +27,11 @@
       <p>سجّل دخولك بحساب المالك الأساسي.</p>
       <form id="login-form">
         <label>البريد الإلكتروني <input name="email" type="email" autocomplete="username" required></label>
-        <label>كلمة المرور <input name="password" type="password" autocomplete="current-password" required></label>
+        <label for="login-password">كلمة المرور</label>
+        <div class="login-password-field">
+          <input id="login-password" name="password" type="password" dir="ltr" autocomplete="current-password" required>
+          <button id="toggle-login-password" class="secondary" type="button" aria-controls="login-password" hidden>إظهار</button>
+        </div>
         <button type="submit">دخول</button>
       </form>
       <button id="unlock-fingerprint" type="button" class="secondary" hidden>دخول بالبصمة</button>

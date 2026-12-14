@@ -27,6 +27,10 @@ input, select, button { font: inherit; border-radius: 8px; border: 1px solid var
 input, select { background: #10191d; color: inherit; width: 100%; min-width: 0; }
 input[type=email], input[type=url], input[type=password], input[type=search] { direction: ltr; text-align: start; }
 input[type=checkbox] { width: auto; }
+#login-form label[for=login-password] { margin-block-end: -.6rem; }
+.login-password-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; }
+#login-password { direction: ltr; text-align: left; }
+#toggle-login-password { min-height: 44px; white-space: nowrap; }
 button { cursor: pointer; color: #09241b; background: var(--accent); font-weight: 700; }
 button.secondary { color: inherit; background: #25373e; }
 button:disabled { cursor: default; opacity: .58; }

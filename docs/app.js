@@ -277,7 +277,23 @@ async function enrollAdminMfa(){
  await verifyFactor(factor.id,factor.totp.secret);
  message('تم تفعيل التحقق بخطوتين.');
 }
+const loginPassword = $('login-password');
+const toggleLoginPassword = $('toggle-login-password');
+function setLoginPasswordVisible(visible) {
+  if (!loginPassword || !toggleLoginPassword) return;
+  loginPassword.type = visible ? 'text' : 'password';
+  toggleLoginPassword.textContent = visible ? 'إخفاء' : 'إظهار';
+}
+if (loginPassword && toggleLoginPassword) {
+  toggleLoginPassword.hidden = false;
+  toggleLoginPassword.onclick = () => setLoginPasswordVisible(loginPassword.type === 'password');
+  $('login-form').addEventListener('reset', () => setLoginPasswordVisible(false));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) setLoginPasswordVisible(false);
+  });
+}
 submit('login-form', async ({email, password}, form) => {
+  setLoginPasswordVisible(false);
   session = await request('/auth/v1/token?grant_type=password', {body: {email: email.trim().toLowerCase(), password}});
   try { await ensureAdminMfa(); await load(true); }
   catch (error) { session = null; throw error; }
