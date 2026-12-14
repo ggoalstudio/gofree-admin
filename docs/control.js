@@ -77,6 +77,7 @@ if (window.ControlBridge && location.hostname === 'appassets.androidplatform.net
       session = await request('/auth/v1/token?grant_type=refresh_token', {body: {refresh_token: refresh}});
       try { await native('rotate', session.refresh_token); }
       catch { await native('clear').catch(() => {}); }
+      await ensureAdminMfa();
       await load(true);
     } catch (error) {
       session = null;

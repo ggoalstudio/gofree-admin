@@ -9,10 +9,15 @@
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js?v=phone-invite-1" defer></script>
   <script src="./control.js" defer></script>
+  <script src="./control-sync.js" defer></script>
+  <script src="./center.js?v=1" defer></script><script src="./center-lang.js" defer></script>
+  <link rel="stylesheet" href="./center.css">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <meta name="theme-color" content="#0e161f">
 </head>
 <body>
   <header class="masthead">
-    <strong id="brand" class="brand" dir="ltr">Go~Free</strong>
+    <strong id="brand" class="brand" dir="ltr">GO~FREE <small>CONTROL CENTER</small></strong>
     <button id="signout" class="secondary" type="button" hidden>تسجيل الخروج</button>
   </header>
   <main>
@@ -73,7 +78,7 @@
     </section>
     <div id="dashboard" hidden>
       <header class="page-heading">
-        <div><h1>إدارة الحسابات</h1><p id="identity" dir="ltr"></p></div>
+        <div><h1>مركز التحكم</h1><p id="identity" dir="ltr"></p></div>
         <div class="row"><button id="fingerprint-setting" type="button" class="secondary" hidden>تفعيل البصمة</button><button id="refresh" type="button" class="secondary">تحديث</button></div>
       </header>
       <nav aria-label="أقسام الإدارة">
@@ -81,6 +86,7 @@
         <a href="#invite">الدعوات</a>
         <a href="#members">المستخدمون</a>
       </nav>
+      <section id="center" class="center-content" hidden aria-live="polite"></section>
       <section id="requests" class="card">
         <h2>الطلبات المعلقة</h2>
         <div id="request-list"></div>

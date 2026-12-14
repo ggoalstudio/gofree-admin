@@ -1,0 +1,146 @@
+/* GO~FREE Control Center. All changes are checked again by the server. */
+(()=>{
+'use strict';
+const root=$('center'),nav=document.querySelector('#dashboard nav');
+const items=[
+ ['overview','◈','نظرة عامة'],['requests','●','الطلبات'],['invite','✉','الدعوات'],['members','♙','المستخدمون'],
+ ['devices','▣','الأجهزة'],['vip','★','اشتراكات VIP'],['models','✦','النماذج'],['social','↗','النشر والمتابعة'],
+ ['releases','⬇','الإصدارات'],['downloads','◎','موقع التنزيلات'],['backups','▤','النسخ الاحتياطية'],
+ ['library','▧','المستودع'],['settings','⚙','إعدادات التطبيق'],['reports','▥','التقارير'],['support','✆','الدعم'],['audit','▩','سجل الأمان']
+];
+const oldIds=['requests','invite','members'];
+const node=(tag,text='',cls='')=>{const x=document.createElement(tag);if(text!==undefined&&text!==null)x.textContent=String(text);if(cls)x.className=cls;return x;};
+const date=v=>v?new Date(v).toLocaleString('ar-EG'):'—';
+const read=section=>request('/rest/v1/rpc/go_control_read',{token:session?.access_token,body:{p_section:section}});
+const mutate=(action,data)=>request('/rest/v1/rpc/go_control_change',{token:session?.access_token,body:{p_action:action,p_data:data}});
+const safeUrl=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch{return '';}};
+let sync,route='',loadSeq=0,loadingView=false,lastDirty=false,busyAction=false,queuedView=false;
+function btn(label,fn,cls='secondary'){const b=node('button',label,cls);b.type='button';b.onclick=async()=>{
+ if(b.disabled)return;b.disabled=true;
+ try{await fn(b);}catch(e){message(e.message||'تعذر تنفيذ الطلب',true);}finally{b.disabled=false;}
+};return b;}
+function field(label,type='text',value='',options=[]){
+ const wrap=node('label',label);let input;
+ if(type==='select'){input=node('select');for(const [v,t] of options){const o=node('option',t);o.value=v;input.append(o);}}
+ else if(type==='textarea'){input=node('textarea');}
+ else{input=node('input');input.type=type;}
+ if(type==='checkbox'){input.checked=Boolean(value);wrap.className='cc-toggle';}else if(type!=='file')input.value=value??'';
+ input.setAttribute("aria-label",label);wrap.append(input);return [wrap,input];
+}
+function form(panel,fields,action,label='حفظ'){
+ const f=node('form','','cc-form'), controls={};
+ for(const spec of fields){const [key,title,type,value,opts]=spec;const [wrap,input]=field(title,type,value,opts);controls[key]=input;f.append(wrap);}
+ const b=node('button',label);b.type='submit';f.append(b);
+ f.onsubmit=async e=>{e.preventDefault();if(b.disabled)return;b.disabled=true;busyAction=true;
+ try {const values=Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.type==='checkbox'?v.checked:v.type==='file'?v.files[0]:v.value]));
+ await action(values,controls);lastDirty=false;message('تم الحفظ بنجاح.');await show(true);}
+ catch(e){message(e.message||'تعذر الحفظ',true);}
+ finally{b.disabled=false;busyAction=false;}
+ };f.oninput=()=>lastDirty=true;panel.append(f);return controls;
+}
+function panel(title){const p=node('section','','cc-panel');p.append(node('h3',title));root.append(p);return p;}
+function pill(v){const x=String(v??'—');return node('span',x,'cc-pill '+(/^(approved|نشط|مفعّل|published|healthy|true)$/i.test(x)?'ok':/^(failed|rejected|موقوف|ملغى|false)$/i.test(x)?'bad':'wait'));}
+function rowActions(...buttons){const d=node('div','','cc-actions');d.append(...buttons);return d;}
+async function confirmAction(prompt,action,data){if(!await confirmChange(prompt))return;busyAction=true;try{await mutate(action,data);message('تم تنفيذ التغيير.');lastDirty=false;await show(true);}finally{busyAction=false;}}
+function grid(rows,columns,actions,host=root){
+ const wrap=node('div','','cc-table-wrap'),filter=node('input');filter.type='search';filter.placeholder='بحث في النتائج…';
+ const info=node('span','','cc-muted'),bar=node('div','','cc-filter');bar.append(filter,info);host.append(bar,wrap);
+ const table=node('table','','cc-table'),head=node('thead'),tr=node('tr');for(const [title] of columns)tr.append(node('th',title));if(actions)tr.append(node('th','الإجراءات'));
+ head.append(tr);table.append(head);const body=node('tbody');table.append(body);wrap.append(table);
+ let limit=80;
+ function paint(){const q=filter.value.toLowerCase();const found=rows.filter(r=>Object.values(r).some(v=>String(v??'').toLowerCase().includes(q)));body.replaceChildren();
+ for(const row of found.slice(0,limit)){const line=node('tr');for(const [,fn] of columns){const value=fn(row);const td=node('td');td.append(value instanceof Node?value:node('span',value??'—'));line.append(td);}if(actions){const td=node('td');td.append(actions(row));line.append(td);}body.append(line);}
+ info.textContent=found.length+' نتيجة';if(!found.length){const td=node('td','لا توجد نتائج','cc-empty');td.colSpan=columns.length+(actions?1:0);const r=node('tr');r.append(td);body.append(r);}
+ more.hidden=found.length<=limit;}
+ const more=btn('عرض المزيد',()=>{limit+=80;paint();});host.append(more);filter.oninput=()=>{limit=80;paint();};paint();
+}
+function cards(data){const names={users:'المستخدمون',active_users:'حسابات غير موقوفة',vip:'VIP نشط',pending_vip:'طلبات VIP',models:'نماذج مفعّلة',healthy:'نماذج سليمة بالفحص',publications:'عمليات نشر',failed_publications:'نشر فاشل',pending_requests:'طلبات معلقة',devices:'أجهزة مرتبطة',usage:'عمليات مستهلكة'};
+ const g=node('div','','cc-grid');for(const [key,label] of Object.entries(names)){const c=node('article','','cc-stat');c.append(node('span',label,'cc-muted'),node('b',data[key]??0));g.append(c);}root.append(g);}
+function chart(data){const p=panel('الاستخدام خلال آخر 30 يومًا'),c=node('div','','cc-chart');const entries=data.daily_usage||[];const max=Math.max(1,...entries.map(x=>Number(x.operations)));
+ for(const x of entries){const b=node('div','','cc-bar');b.style.height=Math.max(4,Number(x.operations)*110/max)+'px';b.title=x.day+' : '+x.operations;c.append(b);}if(!entries.length)c.append(node('p','لا توجد بيانات استخدام مسجلة.','cc-muted'));p.append(c);}
+function userOptions(rows){return [['','اختر حسابًا'],...rows.map(r=>[r.id,(r.email||r.id)])];}
+function dateLocal(v){const d=v?new Date(v):new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
+const sections={
+ async overview(){const d=await read('overview');cards(d);chart(d);const p=panel('حالة النشر حسب المنصة');grid(d.social||[],[['المنصة',r=>r.provider],['الحالة',r=>pill(r.status)],['العدد',r=>r.total]],null,p);},
+ async reports(){await sections.overview();const p=panel('تصدير ملخص الإحصائيات');p.append(btn('تصدير CSV',async()=>{const d=await read('overview');const text=['metric,value',...Object.entries(d).filter(([,v])=>!Array.isArray(v)).map(([k,v])=>k+','+v)].join('\n');const a=node('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download='GO-FREE-report.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));},
+ async requests(){const rows=await read('requests');const p=panel('طلبات التسجيل الجديدة بالبريد');grid(rows,[['الحساب',r=>r.email],['الطلب',r=>date(r.requested_at)],['الحالة',r=>pill(r.status)]],r=>r.status==='pending'?rowActions(btn('قبول',()=>confirmAction('قبول الحساب؟','enroll_decide',{user_id:r.user_id,approve:true,quota:0})),btn('رفض',()=>confirmAction('رفض الطلب؟','enroll_decide',{user_id:r.user_id,approve:false}))):node('span','—'),p);},
+ async devices(){const rows=await read('devices');grid(rows,[['الحساب',r=>r.email],['النوع',r=>r.is_primary?'مالك أساسي':r.role],['الجهاز',r=>r.label||r.device_id.slice(0,12)],['الإصدار',r=>r.version],['آخر اتصال',r=>date(r.last_seen)],['الحالة',r=>pill(r.revoked?'ملغى':'نشط')]],r=>rowActions(btn(r.revoked?'إعادة التفعيل':'إلغاء تفعيل الجهاز',()=>confirmAction(r.revoked?'إعادة تفعيل الجهاز؟':'إلغاء تفعيل هذا الجهاز فقط؟',r.revoked?'device_restore':'device_revoke',{user_id:r.user_id,device_id:r.device_id}))));},
+ async vip(){const rows=await read('vip');grid(rows,[['الحساب',r=>r.email],['الحالة',r=>pill(r.status==='approved'&&Date.parse(r.expires_at)<=Date.now()?'expired':r.status)],['الحصة الإضافية',r=>r.added_quota],['تاريخ الطلب',r=>date(r.requested_at)],['الانتهاء',r=>date(r.expires_at)]],r=>{
+ if(r.status==='pending'){const bonus=node('input');bonus.type='number';bonus.min=1;bonus.max=1000000;bonus.value=100;bonus.setAttribute('aria-label','الحصة الإضافية');const days=node('input');days.type='number';days.min=1;days.max=365;days.value=30;days.setAttribute('aria-label','المدة بالأيام');
+ const d=node('div');d.append(bonus,days,rowActions(btn('قبول',()=>confirmAction('تفعيل VIP بالرصيد والمدة المحددين؟','vip_decide',{user_id:r.user_id,approve:true,bonus:Number(bonus.value),days:Number(days.value)})),btn('رفض',()=>confirmAction('رفض طلب VIP؟','vip_decide',{user_id:r.user_id,approve:false}))));return d;}
+ return r.status==='approved'?rowActions(btn('إلغاء الاشتراك',()=>confirmAction('إلغاء اشتراك VIP؟','vip_revoke',{user_id:r.user_id}))):node('span','—');});},
+ async models(){const rows=await read('models');const p=panel('إضافة أو تعديل نموذج');
+ p.append(node('p','الكتالوج في التطبيق فارغ إلى أن يتم نشر نموذج من هنا. تأكد من مجانية النموذج وإتاحته لدى المزوّد.','cc-muted'));
+ const category=[['text','نصوص'],['image','صور'],['video','فيديو'],['audio','صوت'],['animation','أنيميشن'],['cartoon','كرتون'],['tracking','متابعة الأعمال']];
+ const input=form(p,[['id','معرّف النموذج','text',''],['provider','المزوّد','text','OpenRouter'],['label','الاسم الظاهر','text',''],['category','التصنيف','select','text',category],['free_verified','تم التأكد من أن النموذج مجاني','checkbox',false],['enabled','إتاحته في التطبيق','checkbox',false],['vip_only','خاص بمشتركي VIP','checkbox',false]],async v=>{if(!v.id||!v.label||!v.provider)throw Error('أكمل بيانات النموذج.');await mutate('model_save',v);});
+ const search=panel('استكشاف النماذج المجانية على OpenRouter');
+ search.append(btn('جلب الكتالوج المجاني',async()=>{const response=await fetch('https://openrouter.ai/api/v1/models',{credentials:'omit',signal:AbortSignal.timeout(20000)});if(!response.ok)throw Error('تعذر جلب الكتالوج');const data=await response.json();const free=(data.data||[]).filter(m=>m.pricing&&Object.values(m.pricing).every(v=>v!==null&&String(v).trim()!==''&&Number(v)===0));
+ const output=node('div');search.append(output);grid(free.map(m=>({id:m.id,name:m.name,output:m.architecture?.output_modalities?.join(', ')||'text'})),[['النموذج',r=>r.name],['المعرّف',r=>r.id],['المخرجات',r=>r.output]],r=>btn('اختيار',()=>{input.id.value=r.id;input.label.value=r.name;input.provider.value='OpenRouter';input.category.value=r.output.includes('image')?'image':'text';input.free_verified.checked=true;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),output);}));
+ grid(rows,[['النموذج',r=>r.label],['المزوّد',r=>r.provider],['التصنيف',r=>r.category],['الظهور',r=>pill(r.control_published&&r.enabled&&!r.retired_at?'مفعّل':'غير منشور')],['الفحص',r=>r.healthy===true?pill('healthy'):r.healthy===false?pill('failed'):'غير مختبر']],r=>rowActions(btn('تعديل',()=>{for(const k of ['id','provider','label','category'])input[k].value=r[k];input.free_verified.checked=r.free_verified;input.enabled.checked=r.enabled&&r.control_published;input.vip_only.checked=r.control_vip_only;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),btn('إزالة من التطبيق',()=>confirmAction('إيقاف النموذج وإخفاؤه مع الحفاظ على السجل؟','model_disable',{id:r.id}))))},
+ async social(){const d=await read('social');const p=panel('الاتصالات المسجلة');grid(d.connections||[],[['المنصة',r=>r.provider],['الحسابات المرتبطة',r=>r.connected_accounts]],null,p);const h=panel('سجل النشر');grid(d.publications||[],[['المستخدم',r=>r.email],['المنصة',r=>r.provider],['العنوان',r=>r.title],['الحالة',r=>pill(r.status)],['آخر تحديث',r=>date(r.updated_at)]],null,h);},
+ async releases(){const rows=await read('releases');const p=panel('إدارة الإصدار وموعد الإتاحة');p.append(node('p','أدخل رابط APK موقّع ومتاح عبر HTTPS. النشر العام يتزامن مع موقع التنزيلات تلقائيًا؛ VIP يظهر له الإصدار في الموعد المحدد.','cc-muted'));
+ const input=form(p,[['version','الإصدار','text',''],['build','رقم البناء','number',''],['url','رابط APK','url',''],['vip_at','إتاحة VIP','datetime-local',dateLocal()],['public_at','إتاحة للجميع','datetime-local',dateLocal()],['sha256','بصمة SHA-256 (اختياري)','text',''],['notes','ملاحظات التحديث','textarea',''],['listed','منشور / مجدول','checkbox',false]],async v=>{if(!safeUrl(v.url)||!v.version||Number(v.build)<1)throw Error('أدخل الإصدار ورابط التحميل ورقم البناء.');v.build=Number(v.build);v.vip_at=new Date(v.vip_at).toISOString();v.public_at=new Date(v.public_at).toISOString();if(Date.parse(v.public_at)<Date.parse(v.vip_at))throw Error('تاريخ الإتاحة العامة يجب ألا يسبق VIP.');await mutate('release_save',v);});
+ const uploadPanel=panel('رفع APK رسمي إلى التخزين العام');
+ uploadPanel.append(node('p','الملف المرفوع هنا يصبح عامًا لمن لديه الرابط. لا تستخدم هذا الخيار للنسخ السرية أو المخصّصة لـ VIP فقط. بعد رفعه، احفظ بيانات الإصدار من النموذج أعلاه.','cc-muted'));
+ const [fileLabel,apk]=field('ملف APK موقّع','file');apk.accept='.apk,application/vnd.android.package-archive';uploadPanel.append(fileLabel);
+ uploadPanel.append(btn('رفع APK عام وحساب البصمة',async()=>{
+   const file=apk.files[0];if(!file||!file.name.toLowerCase().endsWith('.apk')||file.size>52428800)throw Error('اختر APK حتى 50 MiB.');
+   if(!await confirmChange('رفع هذا الملف إلى تخزين عام؟'))return;
+   const name=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+   const path=crypto.randomUUID()+'/'+name;
+   const response=await fetch(server+'/storage/v1/object/go-public-apks/'+path,{method:'POST',headers:{apikey:publicKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/vnd.android.package-archive','x-upsert':'false'},body:file});
+   if(!response.ok)throw Error('تعذر رفع APK (HTTP '+response.status+').');
+   const hash=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+   input.sha256.value=[...new Uint8Array(hash)].map(v=>v.toString(16).padStart(2,'0')).join('');
+   input.url.value=server+'/storage/v1/object/public/go-public-apks/'+path;
+   lastDirty=true;p.scrollIntoView({behavior:'smooth'});message('تم رفع APK. احفظ الإصدار لتحديث صفحة التنزيلات.');
+ }));
+ grid(rows,[['الإصدار',r=>r.version],['البناء',r=>r.build],['VIP',r=>date(r.vip_at)],['عام',r=>date(r.public_at)],['الحالة',r=>pill(r.listed?'مفعّل':'مخفي')]],r=>rowActions(btn('تعديل',()=>{for(const k of ['version','build','sha256','notes'])input[k].value=r[k]||'';input.url.value=r.release_url;input.vip_at.value=dateLocal(r.vip_at);input.public_at.value=dateLocal(r.public_at);input.listed.checked=r.listed;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),btn('إخفاء',()=>confirmAction('إخفاء الإصدار من قوائم التنزيل؟','release_hide',{version:r.version}))));},
+ async downloads(){const d=await read('settings');const p=panel('إعدادات موقع التنزيلات');const s=d.control_downloads||{};form(p,[['title','العنوان','text',s.title||'GO~FREE'],['description','الوصف','textarea',s.description||''],['enabled','إتاحة التنزيلات','checkbox',s.enabled!==false]],v=>mutate('downloads_save',v));const a=node('a','فتح الموقع المنشور');a.href='https://ggoalstudio.github.io/go-free-downloads/';a.target='_blank';a.rel='noopener';p.append(a,node('p','يتم تغيير قائمة الإصدارات من تبويب الإصدارات. الموقع العام لن يعرض الإصدارات غير المنشورة أو المخصصة لـ VIP قبل تاريخ الإتاحة العامة.','cc-muted'));},
+ async backups(){const [rows,users]=await Promise.all([read('backups'),read('users')]);const p=panel('إضافة وتفعيل نسخة احتياطية لمستخدم');
+ p.append(node('p','اختَر المستخدم بالضبط، وارفع ملف MFM مشفّر. لا تُدخل كلمة مرور النسخة هنا. المستخدم وحده يستعيدها بعد إدخال كلمة المرور والتأكيد.','cc-muted'));
+ form(p,[['user_id','المستخدم','select','',userOptions(users)],['file','ملف النسخة المشفرة (.mfm)','file']],async(v)=>{
+ if(!v.user_id||!v.file||v.file.size>33554432||!v.file.name.toLowerCase().endsWith('.mfm'))throw Error('اختر المستخدم وملف MFM حتى 32 MiB.');
+ let packet;try{packet=JSON.parse(await v.file.text());if(packet.version!==1||atob(packet.salt).length!==16||atob(packet.iv).length!==12||atob(packet.data).length<16)throw Error();}catch{throw Error('ملف MFM غير صالح أو غير مشفّر.');}
+ if(!await confirmChange('تخصيص النسخة لهذا الحساب؟'))return;
+ const path=v.user_id+'/'+crypto.randomUUID()+'.mfm';
+ const response=await fetch(server+'/storage/v1/object/go-control-backups/'+path,{method:'POST',headers:{apikey:publicKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json','x-upsert':'false'},body:v.file});
+ if(!response.ok)throw Error('تعذر رفع النسخة (HTTP '+response.status+').');
+ try{await mutate('backup_assign',{user_id:v.user_id,path,name:v.file.name,size:v.file.size});}catch(e){throw Error('تم رفع الملف لكن لم يتم تفعيله للمستخدم: '+e.message);}
+ },'رفع وتفعيل النسخة');
+ grid(rows,[['الحساب',r=>r.email],['اسم النسخة',r=>r.name],['الحجم',r=>Math.round(r.size_bytes/1024)+' KB'],['التاريخ',r=>date(r.created_at)],['الحالة',r=>pill(r.revoked?'ملغى':'مفعّل')]],r=>rowActions(btn(r.revoked?'إعادة تفعيل النسخة':'إلغاء إتاحة النسخة',()=>confirmAction(r.revoked?'إعادة إتاحتها لهذا المستخدم؟':'إلغاء إتاحتها لهذا المستخدم؟',r.revoked?'backup_restore':'backup_revoke',{id:r.id}))));},
+ async library(){const rows=await read('library');root.append(node('p','هذه إحصائيات المستودع السحابي فقط. الملفات المحلية والبيانات الشخصية لا تُعرض للإدارة.','cc-muted'));grid(rows,[['الحساب',r=>r.email],['عدد النتائج المشتركة',r=>r.results]]);},
+ async settings(){const d=await read('settings');const p=panel('إظهار الأقسام في التطبيق');const names={manus:'Manus',muse:'Muse',flow:'Google Flow',office:'الاستوديو',repository:'المستودع',publish:'النشر والمتابعة'};form(p,Object.entries(names).map(([key,label])=>[key,label,'checkbox',d.control_features?.[key]!==false]),v=>mutate('features_save',v));},
+ async support(){const rows=await read('support');grid(rows,[['المستخدم',r=>r.email],['الطلب',r=>r.message],['الأولوية',r=>r.priority?'VIP':'عادي'],['الحالة',r=>pill(r.status)],['التاريخ',r=>date(r.created_at)]],r=>r.status==='open'?rowActions(btn('تم الحل',()=>confirmAction('إغلاق طلب الدعم؟','support_close',{id:r.id}))):node('span','—'));},
+ async audit(){const rows=await read('audit');const security=panel('حماية حساب الإدارة');security.append(node('p','استخدم تطبيق مصادقة لتأمين الوصول إلى العمليات الإدارية.','cc-muted'),btn('تفعيل التحقق بخطوتين',()=>enrollAdminMfa()));grid(rows,[['التاريخ',r=>date(r.created_at)],['المالك',r=>r.email],['الإجراء',r=>r.action]]);}
+};
+function current(){const h=location.hash.slice(1);return items.some(i=>i[0]===h)?h:'overview';}
+async function show(force=false){
+ if(!session||$('dashboard').hidden)return;
+ if(loadingView){queuedView=true;return;}
+ const next=current();if(!force&&next===route)return;
+ route=next;lastDirty=false;
+ const stamp=++loadSeq;loadingView=true;
+ for(const a of nav.querySelectorAll('a'))a.setAttribute('aria-current',a.hash==='#'+next?'page':'false');
+ for(const id of oldIds)$(id).hidden=id!==next;
+ root.hidden=next==='invite'||next==='members';
+ if(root.hidden){loadingView=false;return;}
+ root.replaceChildren();
+ const title=node('div','','center-title'),h=node('div');h.append(node('h2',items.find(i=>i[0]===next)[2]),node('p','إدارة GO~FREE • بيانات مباشرة من الخادم','center-sub'));title.append(h,node('span',sync?.connected()?'● متصل لحظيًا':'● تحديث دوري','cc-live'),btn('تحديث',()=>show(true)));root.append(title);
+ try{await sections[next]?.();}catch(e){if(stamp===loadSeq)root.append(node('p','تعذر تحميل هذا القسم: '+(e.message||e),'cc-error'));}
+ finally{if(stamp===loadSeq)loadingView=false;if(queuedView){queuedView=false;setTimeout(()=>show(true),0);}}
+}
+function startSync(){
+ if(!session)return;
+ sync?.stop();sync=GoControlSync({url:server,key:publicKey,getSession:()=>session,onChange:async()=>{
+  if(!session||busyAction||loadingView||lastDirty||document.querySelector('dialog[open]'))return;
+  if(oldIds.includes(current())){await load().catch(()=>{});}
+  await show(true);
+ }});
+}
+nav.replaceChildren(...items.map(([id,icon,label])=>{const a=node('a',icon+'  '+label);a.href='#'+id;return a;}));
+window.addEventListener('hashchange',()=>show());
+document.addEventListener('control-dashboard-loaded',()=>{if(!sync&&session)startSync();setTimeout(()=>show(true),0);});
+const previousSignout=$('signout').onclick;$('signout').onclick=async()=>{sync?.stop();sync=null;root.replaceChildren();route='';await previousSignout();};
+})()
+if('serviceWorker' in navigator&&location.protocol==='https:'&&location.hostname!=='appassets.androidplatform.net')navigator.serviceWorker.register('./service-worker.js').catch(()=>{});

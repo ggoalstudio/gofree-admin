@@ -241,9 +241,45 @@ function submit(formId, fn) {
   });
 }
 
+function currentAal(){
+  try{const token=session.access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');return JSON.parse(atob(token.padEnd(Math.ceil(token.length/4)*4,'='))).aal||'aal1';}
+  catch{return 'aal1';}
+}
+function otpDialog(title,secret=''){
+  return new Promise(resolve=>{
+    const modal=element('dialog','','item');modal.append(element('h2',title));
+    if(secret){modal.append(element('p','أضف المفتاح التالي يدويًا إلى تطبيق المصادقة. لا تشاركه مع أحد.'));const code=element('code',secret);code.dir='ltr';modal.append(code);}
+    const input=element('input');input.type='text';input.inputMode='numeric';input.autocomplete='one-time-code';input.maxLength=6;input.setAttribute('aria-label','رمز التحقق من ستة أرقام');
+    const ok=button('تحقق',()=>{if(!/^\d{6}$/.test(input.value)){input.setCustomValidity('أدخل ستة أرقام');input.reportValidity();return;}resolve(input.value);modal.close();});
+    input.oninput=()=>input.setCustomValidity('');
+    modal.append(input,ok,button('إلغاء',()=>modal.close(),'secondary'));modal.onclose=()=>{resolve(null);modal.remove();};document.body.append(modal);modal.showModal();input.focus();
+  });
+}
+async function verifyFactor(factor,secret=''){
+  const code=await otpDialog('التحقق بخطوتين',secret);if(!code)throw new Error('تم إلغاء التحقق.');
+  const token=session.access_token;
+  const challenge=await request('/auth/v1/factors/'+encodeURIComponent(factor)+'/challenge',{token,body:{}});
+  const result=await request('/auth/v1/factors/'+encodeURIComponent(factor)+'/verify',{token,body:{challenge_id:challenge.id,code}});
+  if(!result?.access_token)throw new Error('تعذر تأكيد الرمز.');
+  session={...session,...result,user:result.user||session.user};
+}
+async function ensureAdminMfa(){
+  if(currentAal()==='aal2')return;
+  const u=await request('/auth/v1/user',{token:session.access_token,method:'GET'});
+  const factor=(u?.factors||[]).find(f=>f.status==='verified'&&f.factor_type==='totp');
+  if(factor)await verifyFactor(factor.id);
+}
+async function enrollAdminMfa(){
+ const u=await request('/auth/v1/user',{token:session.access_token,method:'GET'});
+ if((u?.factors||[]).some(f=>f.status==='verified'&&f.factor_type==='totp'))throw new Error('التحقق بخطوتين مفعّل بالفعل.');
+ const factor=await request('/auth/v1/factors',{token:session.access_token,body:{factor_type:'totp',friendly_name:'GO~FREE Control Center'}});
+ if(!factor?.id||!factor.totp?.secret)throw new Error('تعذر إعداد تطبيق المصادقة.');
+ await verifyFactor(factor.id,factor.totp.secret);
+ message('تم تفعيل التحقق بخطوتين.');
+}
 submit('login-form', async ({email, password}, form) => {
   session = await request('/auth/v1/token?grant_type=password', {body: {email: email.trim().toLowerCase(), password}});
-  try { await load(true); }
+  try { await ensureAdminMfa(); await load(true); }
   catch (error) { session = null; throw error; }
   finally { form.elements.password.value = ''; }
 });
