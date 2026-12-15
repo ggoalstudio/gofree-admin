@@ -32,3 +32,19 @@ main{max-width:1520px;padding:24px;box-sizing:border-box}
 #dashboard>.page-heading h1{margin:0;color:var(--cc-gold)}
 @media(max-width:800px){#dashboard>.page-heading{position:static}}
 main{width:min(1520px,calc(100% - 24px))}.masthead .brand{color:#13212a}
+
+
+.masthead .brand small { color: #403113; }
+.masthead #center-language,
+.masthead #signout {
+  min-height: 44px;
+  color: #fff;
+}
+.masthead #center-language { background: #183652; border-color: #183652; }
+.masthead #signout { background: #6b2334; border-color: #6b2334; }
+.masthead #center-language:hover { background: #254b6d; }
+.masthead #signout:hover { background: #843249; }
+.masthead #center-language:focus-visible,
+.masthead #signout:focus-visible {
+  outline-color: #13212a;
+}
