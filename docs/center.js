@@ -99,6 +99,171 @@ function mountModelCatalog(host,owner,action,caption,requestCatalog,columns,acti
  if(view.savedAt)paint(Date.now()-view.liveAt<60000);
  if(Date.now()-view.liveAt>=60000&&(action==='freellm-catalog'||view.savedAt))void refresh();
 }
+function mountModelRoutine(callGateway,owner){
+ const box=panel('استيراد وفحص الكتالوج');
+ const cacheKey='gofree-model-routine-v1:'+owner;
+ const runningKey=cacheKey+':run';
+ let state={rows:[],savedAt:0};
+ try{
+   const saved=JSON.parse(localStorage.getItem(cacheKey));
+   if(Array.isArray(saved?.rows))state=saved;
+ }catch{}
+ const textStatus=node('p','','cc-muted'),summary=node('p','','cc-muted');
+ textStatus.setAttribute('role','status');summary.setAttribute('aria-live','polite');
+ const results=node('div');
+ const [confirmField,confirmFree]=field('مشاريع Groq المربوطة على الخطة المجانية','checkbox');
+ const view={filter:'',limit:80};
+ let busy=false, testing=false, paused=false, storageOK=true;
+ const live=()=>box.isConnected&&session?.user?.id===owner;
+ const pending=row=>row.eligible&&['pending','retry'].includes(row.result);
+ function save(){
+   try{localStorage.setItem(cacheKey,JSON.stringify(state));}
+   catch{storageOK=false;}
+ }
+ function render(){
+   if(!live())return;
+   const rows=state.rows;
+   const count=condition=>rows.filter(condition).length;
+   summary.textContent=rows.length
+      ?rows.length+' في الكتالوج • '+count(r=>r.result==='published')+' متاح • '+count(pending)+' للفحص • '+count(r=>r.result==='failed')+' فشل • '+count(r=>!r.eligible&&r.result!=='published')+' يحتاج إعدادًا'
+      :'استورد القائمة لعرض حالة كل نموذج.';
+   confirmField.hidden=!rows.some(row=>pending(row)&&row.provider==='groq');
+   run.disabled=busy||!rows.some(pending);
+   retry.disabled=busy||!rows.some(row=>row.eligible&&row.result==='failed');
+   stop.hidden=!testing;
+   importAll.disabled=busy;
+   results.replaceChildren();
+   if(rows.length)grid(rows,[
+     ['النموذج',row=>row.name],['المزوّدون',row=>row.upstream],['التصنيف',row=>row.category],
+     ['الحالة',row=>({pending:'جاهز للفحص',retry:'بانتظار الاستكمال',published:'متاح',failed:'فشل الفحص',blocked:'يحتاج إعدادًا'})[row.result]],
+     ['التفاصيل',row=>row.detail||'']
+   ],null,results,view);
+ }
+ async function withLock(work){
+   if(busy||busyAction)return;
+   const runLocked=async lock=>{
+     if(!lock){textStatus.textContent='فيه عملية مفتوحة في تبويب تاني.';return;}
+     if(!live())return;
+     busy=true;paused=false;lastDirty=true;busyAction=true;render();
+     try{await work();}
+     finally{busy=false;testing=false;busyAction=false;render();}
+   };
+   if(navigator.locks)return navigator.locks.request(runningKey,{ifAvailable:true},runLocked);
+   return runLocked(true);
+ }
+ const importAll=btn('استيراد الكتالوج كله',()=>withLock(async()=>{
+   textStatus.textContent='جاري جلب الكتالوج والاتصالات…';
+   const [catalog,keyList,registry]=await Promise.allSettled([
+     callGateway({action:'freellm-catalog'}),callGateway({action:'provider-keys-list'}),read('models')
+   ]);
+   if(!live())return;
+   const previous=new Map(state.rows.map(row=>[row.key,row]));
+   const imported=new Map();
+   const failures=[];
+   const published=registry.status==='fulfilled'&&Array.isArray(registry.value)
+     ?new Set(registry.value.filter(row=>row.provider==='FreeLLMAPI'&&row.enabled&&row.control_published&&!row.retired_at&&row.healthy===true).map(row=>row.id))
+     :null;
+   if(!published)failures.push('تعذر تحديث سجل الإتاحة');
+   const write=(key,next)=>{
+     const before=previous.get(key);
+     const enabled=published?published.has(next.id):before?.result==='published';
+     const result=enabled?'published':next.eligible
+       ?(['failed','retry'].includes(before?.result)?before.result:'pending'):'blocked';
+     imported.set(key,{...next,key,result,detail:enabled?'مفعّل وسليم في سجل الإتاحة':
+       result==='failed'||result==='retry'?before.detail:next.detail});
+   };
+   if(catalog.status==='fulfilled'&&Array.isArray(catalog.value?.data)&&catalog.value.data.length){
+     for(const model of catalog.value.data){
+       if(typeof model?.id!=='string'||typeof model.name!=='string'||model.id.startsWith('managed/'))continue;
+       const eligible=model.approved===true&&model.status==='ready'&&['text','image','audio','video'].includes(model.category);
+       const upstream=model.platforms?.join('، ')||model.upstream||'FreeLLMAPI';
+       const detail=eligible?'مسار مجاني معتمد':model.status==='needsKey'?'يحتاج مفتاح مزوّد أو تفعيل الاتصال':
+         model.status==='exhausted'?'حصة المزوّد مستنفدة':model.approved?'المسار غير جاهز حاليًا':'التشغيل المجاني يحتاج اعتمادًا';
+       write('legacy/'+model.id,{id:model.id,name:model.name,upstream,category:model.category,eligible,detail});
+     }
+   }else{
+     failures.push('تعذر تحديث FreeLLMAPI');
+     for(const row of previous.values())if(!row.connection)imported.set(row.key,{...row,eligible:false,
+       result:row.result==='published'?'published':'blocked',detail:'القائمة محفوظة، حدّث المصدر للفحص'});
+   }
+   if(keyList.status==='fulfilled'&&Array.isArray(keyList.value?.mine)){
+     const keys=keyList.value.mine.filter(key=>key.render_enabled&&['groq','openrouter'].includes(key.provider));
+     const seen=new Set();
+     for(const key of keys){
+       if(!live())return;
+       textStatus.textContent='جاري فحص اتصال '+key.label+'…';
+       try{
+         const response=await callGateway({action:'gateway-managed-models',credentialId:key.id});
+         if(!Array.isArray(response.models))throw Error('قائمة غير صالحة');
+         if(!live())return;
+         for(const model of response.models){
+           if(typeof model?.id!=='string'||typeof model.name!=='string')continue;
+           const id='managed/'+key.provider+'/'+model.id;
+           if(seen.has(id))continue;
+           seen.add(id);
+           write('managed/'+id,{id,model:model.id,name:model.name,connection:key.id,provider:key.provider,
+              upstream:key.label,category:'text',eligible:true,detail:'نموذج نصي متاح لهذا الاتصال'});
+         }
+       }catch{
+         failures.push('تعذر تحديث '+key.label);
+         for(const row of previous.values())if(row.connection===key.id&&!imported.has(row.key))imported.set(row.key,
+            {...row,eligible:false,result:row.result==='published'?'published':'blocked',detail:'الاتصال تعذر تحديثه'});
+       }
+     }
+   }else{
+     failures.push('تعذر تحديث مفاتيح المزوّدين');
+     for(const row of previous.values())if(row.connection)imported.set(row.key,{...row,eligible:false,
+       result:row.result==='published'?'published':'blocked',detail:'حدّث الاتصالات قبل الفحص'});
+   }
+   state={rows:[...imported.values()],savedAt:Date.now()};
+   save();
+   textStatus.textContent=(failures.length?failures.join(' • '):'تم استيراد الكتالوج وتحديث حالة النماذج.')+
+      (storageOK?'':' • المتصفح تعذّر عليه حفظ التقدّم.');
+ }));
+ const run=btn('اختبار وإتاحة كل المؤهل',()=>withLock(async()=>{
+   const queue=state.rows.filter(pending);
+   testing=true;render();
+   let completed=0;
+   for(const row of queue){
+     if(paused||!live())break;
+     if(row.provider==='groq'&&!confirmFree.checked)continue;
+     textStatus.textContent='فحص '+row.name+' • '+completed+' من '+queue.length;
+     try{
+       const outcome=await callGateway(row.connection
+         ?{action:'gateway-managed-publish',model:row.model,credentialId:row.connection,freePlan:confirmFree.checked}
+         :{action:'freellm-test',model:row.id,publish:true});
+       if(outcome.retryable)throw Object.assign(Error(outcome.message||'توقف مؤقت'),{status:503});
+       row.result=(row.connection?outcome.id===row.id:outcome.published===true)?'published':'failed';
+       row.detail=row.result==='published'?'نجح الفحص وتمت الإتاحة':'لم ينجح اختبار التوليد';
+     }catch(err){
+       if(!live())break;
+       const transient=[401,429,502,503,504].includes(err.status)||err.name==='TimeoutError'||err.name==='TypeError';
+       row.result=transient?'retry':'failed';
+       row.detail=err.message||'تعذر الفحص';
+       if(transient){
+         save();
+         textStatus.textContent=row.detail+' • تقدر تستكمل الفحص بعد رجوع الاتصال أو تجدد الحصة.';
+         return;
+       }
+     }
+     completed++;
+     save();
+   }
+   textStatus.textContent=(paused?'تم الإيقاف بعد آخر طلب.':pendingGroq()?'أكد الخطة المجانية لاستكمال نماذج Groq.':'تمت معالجة الدفعة.')+
+     (storageOK?'':' • المتصفح تعذّر عليه حفظ التقدّم.');
+ }));
+ const pendingGroq=()=>state.rows.some(row=>pending(row)&&row.provider==='groq'&&!confirmFree.checked);
+ const retry=btn('إعادة جدولة الفاشل',()=>{
+   for(const row of state.rows)if(row.eligible&&row.result==='failed'){row.result='retry';}
+   save();render();textStatus.textContent='تمت إعادة النماذج الفاشلة إلى قائمة الفحص.';
+ });
+ const stop=btn('إيقاف بعد الطلب الحالي',()=>{paused=true;stop.hidden=true;});
+ box.append(node('p','استورد القائمة كاملة. اختبر كل النماذج المؤهلة دفعة واحدة. التقدّم محفوظ في هذا المتصفح، واللوحة تنشر النماذج التي تجتاز الفحص فقط.','cc-muted'),
+   rowActions(importAll,run,retry,stop),confirmField,summary,textStatus,results);
+ if(state.savedAt)textStatus.textContent='آخر استيراد '+date(state.savedAt);
+ render();
+}
+
 function mountManagedModels(callGateway,owner){
  const box=panel('تفعيل نماذج من اتصال محفوظ');
  box.append(node('p','اختر اتصالًا مربوطًا بالبوابة، ثم حدّد النماذج. كل نموذج ينجح في الفحص يتاح في التطبيق لحساب المالك.','cc-muted'));
@@ -347,6 +512,7 @@ const sections={
    if(!response.ok)throw Object.assign(Error(result.message||'تعذر الاتصال'),{status:response.status});
    return result;
  };
+ mountModelRoutine(callGateway,owner);
  mountManagedModels(callGateway,owner);
  if(registryUnavailable)root.append(node('p','تعذر تحديث سجل النماذج المفعّلة. يمكنك مراجعة كتالوج المزوّدين أدناه.','cc-muted'));const p=panel('إضافة أو تعديل نموذج');
  p.append(node('p','الكتالوج في التطبيق فارغ إلى أن يتم نشر نموذج من هنا. تأكد من مجانية النموذج وإتاحته لدى المزوّد.','cc-muted'));
