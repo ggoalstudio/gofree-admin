@@ -112,10 +112,12 @@ function mountModelRoutine(callGateway,owner){
  textStatus.setAttribute('role','status');summary.setAttribute('aria-live','polite');
  const results=node('div');
  const [confirmField,confirmFree]=field('مشاريع Groq المربوطة على الخطة المجانية','checkbox');
+ const [recheckField,recheck]=field('إعادة فحص النماذج المتاحة','checkbox');
  const view={filter:'',limit:80};
  let busy=false, testing=false, paused=false, storageOK=true;
  const live=()=>box.isConnected&&session?.user?.id===owner;
  const pending=row=>row.eligible&&['pending','retry'].includes(row.result);
+ const shouldTest=row=>pending(row)||(recheck.checked&&row.eligible&&row.result==='published');
  function save(){
    try{localStorage.setItem(cacheKey,JSON.stringify(state));}
    catch{storageOK=false;}
@@ -127,8 +129,10 @@ function mountModelRoutine(callGateway,owner){
    summary.textContent=rows.length
       ?rows.length+' في الكتالوج • '+count(r=>r.result==='published')+' متاح • '+count(pending)+' للفحص • '+count(r=>r.result==='failed')+' فشل • '+count(r=>!r.eligible&&r.result!=='published')+' يحتاج إعدادًا'
       :'استورد القائمة لعرض حالة كل نموذج.';
-   confirmField.hidden=!rows.some(row=>pending(row)&&row.provider==='groq');
-   run.disabled=busy||!rows.some(pending);
+   confirmField.hidden=!rows.some(row=>shouldTest(row)&&row.provider==='groq');
+   recheckField.hidden=!rows.some(row=>row.eligible&&row.result==='published');
+   recheck.disabled=busy;
+   run.disabled=busy||!rows.some(shouldTest);
    retry.disabled=busy||!rows.some(row=>row.eligible&&row.result==='failed');
    stop.hidden=!testing;
    importAll.disabled=busy;
@@ -161,7 +165,8 @@ function mountModelRoutine(callGateway,owner){
    const imported=new Map();
    const failures=[];
    const published=registry.status==='fulfilled'&&Array.isArray(registry.value)
-     ?new Set(registry.value.filter(row=>row.provider==='FreeLLMAPI'&&row.enabled&&row.control_published&&!row.retired_at&&row.healthy===true).map(row=>row.id))
+     ?new Set(registry.value.filter(row=>row.provider==='FreeLLMAPI'&&row.enabled&&row.control_published&&!row.retired_at&&row.healthy===true&&
+         (row.id.startsWith('managed/')||Date.parse(row.checked_at)>Date.now()-48*60*60*1000)).map(row=>row.id))
      :null;
    if(!published)failures.push('تعذر تحديث سجل الإتاحة');
    const write=(key,next)=>{
@@ -221,7 +226,9 @@ function mountModelRoutine(callGateway,owner){
       (storageOK?'':' • المتصفح تعذّر عليه حفظ التقدّم.');
  }));
  const run=btn('اختبار وإتاحة كل المؤهل',()=>withLock(async()=>{
-   const queue=state.rows.filter(pending);
+   const queue=state.rows.filter(shouldTest);
+   for(const row of queue)if(row.result==='published'){row.result='retry';row.detail='مجدول لإعادة الفحص';}
+   save();
    testing=true;render();
    let completed=0;
    for(const row of queue){
@@ -249,6 +256,7 @@ function mountModelRoutine(callGateway,owner){
      completed++;
      save();
    }
+   recheck.checked=false;
    textStatus.textContent=(paused?'تم الإيقاف بعد آخر طلب.':pendingGroq()?'أكد الخطة المجانية لاستكمال نماذج Groq.':'تمت معالجة الدفعة.')+
      (storageOK?'':' • المتصفح تعذّر عليه حفظ التقدّم.');
  }));
@@ -259,7 +267,8 @@ function mountModelRoutine(callGateway,owner){
  });
  const stop=btn('إيقاف بعد الطلب الحالي',()=>{paused=true;stop.hidden=true;});
  box.append(node('p','استورد القائمة كاملة. اختبر كل النماذج المؤهلة دفعة واحدة. التقدّم محفوظ في هذا المتصفح، واللوحة تنشر النماذج التي تجتاز الفحص فقط.','cc-muted'),
-   rowActions(importAll,run,retry,stop),confirmField,summary,textStatus,results);
+   rowActions(importAll,run,retry,stop),recheckField,confirmField,summary,textStatus,results);
+ recheck.onchange=render;
  if(state.savedAt)textStatus.textContent='آخر استيراد '+date(state.savedAt);
  render();
 }
