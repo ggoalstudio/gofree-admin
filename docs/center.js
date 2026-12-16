@@ -4,7 +4,7 @@
 const root=$('center'),nav=document.querySelector('#dashboard nav');
 const items=[
  ['overview','◈','نظرة عامة'],['requests','●','الطلبات'],['invite','✉','الدعوات'],['members','♙','المستخدمون'],
- ['devices','▣','الأجهزة'],['vip','★','اشتراكات VIP'],['models','✦','النماذج'],['provider-keys','🔑','مفاتيح المزوّدين'],['social','↗','النشر والمتابعة'],
+ ['operation-quotas','▤','حدود العمليات'],['devices','▣','الأجهزة'],['vip','★','اشتراكات VIP'],['trials','◈','التجارب والمجموعات'],['models','✦','النماذج'],['provider-keys','🔑','مفاتيح المزوّدين'],['social','↗','النشر والمتابعة'],
  ['releases','⬇','الإصدارات'],['downloads','◎','موقع التنزيلات'],['backups','▤','النسخ الاحتياطية'],
  ['library','▧','المستودع'],['settings','⚙','إعدادات التطبيق'],['reports','▥','التقارير'],['support','✆','الدعم'],['audit','▩','سجل الأمان']
 ];
@@ -374,7 +374,83 @@ function chart(data){const p=panel('الاستخدام خلال آخر 30 يوم
  for(const x of entries){const b=node('div','','cc-bar');b.style.height=Math.max(4,Number(x.operations)*110/max)+'px';b.title=x.day+' : '+x.operations;c.append(b);}if(!entries.length)c.append(node('p','لا توجد بيانات استخدام مسجلة.','cc-muted'));p.append(c);}
 function userOptions(rows){return [['','اختر حسابًا'],...rows.map(r=>[r.id,(r.email||r.id)])];}
 function dateLocal(v){const d=v?new Date(v):new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
+const trialRequest=(action,data={})=>request('/rest/v1/rpc/go_trial_admin',{
+ token:session?.access_token,body:{p_action:action,p_data:data}
+});
+function trialLocalDate(value){
+ if(!value)return '';
+ const dateValue=new Date(value);
+ return new Date(dateValue.getTime()-dateValue.getTimezoneOffset()*60000).toISOString().slice(0,16);
+}
+function trialFold(container,title){
+ const fold=node('details','','cc-card');fold.append(node('summary',title));container.append(fold);return fold;
+}
+function trialGroupForm(container,group,credentials){
+ const host=trialFold(container,group?'مجموعة '+group.id+' · '+group.label:'إنشاء مجموعة');
+ const list=trialFold(host,'اتصالات المزوّدين');
+ const choices=new Map();
+ for(const entry of credentials){
+   const [wrap,input]=field(entry.provider+' · '+entry.label,'checkbox',group?.keys.includes(entry.id));
+   choices.set(entry.id,input);list.append(wrap);
+ }
+ if(!credentials.length)list.append(node('p','احفظ اتصال المزوّد من تبويب مفاتيح المزوّدين أولًا.','cc-muted'));
+ form(host,[['label','اسم المجموعة','text',group?.label||''],['available','إتاحة المجموعة للتخصيص','checkbox',group?.available||false]],
+   values=>trialRequest('group_save',{id:group?.id,...values,keys:[...choices].filter(([,box])=>box.checked).map(([id])=>id)}));
+}
+async function renderTrials(){
+ const data=await trialRequest('read');
+ const cfg=data.configuration;
+ const settings=panel('إعدادات التجربة');
+ settings.append(node('p',cfg.enrollment_enabled?'التسجيل الجديد مفتوح.':'التسجيل الجديد متوقف حتى تجهيز التحقق بالبريد والجوال.','cc-muted'));
+ form(settings,[
+   ['trial_days','مدة التجربة الافتراضية بالأيام','number',cfg.trial_days],
+   ['telegram_handle','اسم مستخدم الدعم في تليجرام بدون @','text',cfg.telegram_handle||''],
+   ['ads_requested','إعلانات التطبيق بعد ربط مزوّد الإعلانات','checkbox',cfg.ads_requested]
+ ],values=>trialRequest('settings',{...values,trial_days:Number(values.trial_days)}));
+ settings.append(node('p','إعداد الإعلانات محفوظ للتجهيز. تشغيل الإعلانات يحتاج ربط مزوّد ونشر إصدار يدعمه.','cc-muted'));
+ const groups=panel('المجموعات');
+ trialGroupForm(groups,null,data.credentials);
+ for(const group of data.groups)trialGroupForm(groups,group,data.credentials);
+ const members=panel('المستخدمون وصلاحيات التجربة');
+ if(!data.members.length)members.append(node('p','مفيش مستخدمين مفعّلين بالتجربة.','cc-muted'));
+ const search=node('input');search.type='search';search.placeholder='بحث بالبريد أو رقم الجوال';
+ const list=node('div');members.append(search,list);
+ function draw(){
+   list.replaceChildren();
+   const query=search.value.trim().toLowerCase();
+   for(const member of data.members.filter(item=>!query||item.email.includes(query)||item.phone.includes(query))){
+     const host=trialFold(list,member.email+' · '+member.phone);
+     host.append(node('p','المجموعة '+(member.group_id||'في الانتظار')+' · '+date(member.expires_at),'cc-muted'));
+     if(member.contact_only)host.append(node('p','تسجيل مباشر. البريد والجوال بيانات تواصل غير موثّقة.','cc-muted'));
+     form(host,[
+       ['expires_at','موعد نهاية إتاحة المجموعة','datetime-local',trialLocalDate(member.expires_at)],
+       ['blocked','إيقاف صلاحيات المجموعة','checkbox',member.blocked],
+       ['models','إتاحة نماذج المجموعة','checkbox',member.models],
+       ['manus','إتاحة Manus عند دعم الربط المُدار','checkbox',member.manus],
+       ['muse','إتاحة Muse عند دعم الربط المُدار','checkbox',member.muse],
+     ],values=>{
+       const {expires_at,...switches}=values;
+       const expiry=expires_at&&expires_at!==trialLocalDate(member.expires_at)?{expires_at:new Date(expires_at).toISOString()}:{};
+       return trialRequest('member_save',{user_id:member.user_id,...switches,...expiry});
+     });
+     form(host,[
+       ['hidden','إخفاء رسالة طلب النماذج والخدمات عند الدخول','checkbox',member.services_notice_hidden_by_admin],
+     ],({hidden})=>request('/rest/v1/rpc/go_services_notice_admin',{
+       token:session?.access_token,body:{p_user:member.user_id,p_hidden:hidden},
+     }));
+     if(member.group_id){
+       host.append(btn('إنهاء التجربة وتحرير المجموعة',async()=>{
+         if(!confirm('إنهاء التجربة وتحرير هذه المجموعة لإعادة تخصيصها؟'))return;
+         await trialRequest('member_save',{user_id:member.user_id,blocked:true,expires_at:new Date().toISOString()});
+         await show(true);
+       }));
+     }
+   }
+ }
+ search.oninput=draw;draw();
+}
 const sections={
+ trials:renderTrials,
  async overview(){const d=await read('overview');cards(d);chart(d);const p=panel('حالة النشر حسب المنصة');grid(d.social||[],[['المنصة',r=>r.provider],['الحالة',r=>pill(r.status)],['العدد',r=>r.total]],null,p);},
  async reports(){await sections.overview();const p=panel('تصدير ملخص الإحصائيات');p.append(btn('تصدير CSV',async()=>{const d=await read('overview');const text=['metric,value',...Object.entries(d).filter(([,v])=>!Array.isArray(v)).map(([k,v])=>k+','+v)].join('\n');const a=node('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download='GO-FREE-report.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));},
  async requests(){const rows=await read('requests');const p=panel('طلبات التسجيل الجديدة بالبريد');grid(rows,[['الحساب',r=>r.email],['الطلب',r=>date(r.requested_at)],['الحالة',r=>pill(r.status)]],r=>r.status==='pending'?rowActions(btn('قبول',()=>confirmAction('قبول الحساب؟','enroll_decide',{user_id:r.user_id,approve:true,quota:0})),btn('رفض',()=>confirmAction('رفض الطلب؟','enroll_decide',{user_id:r.user_id,approve:false}))):node('span','—'),p);},
@@ -581,6 +657,45 @@ const sections={
  }));
  grid(rows,[['الإصدار',r=>r.version],['البناء',r=>r.build],['VIP',r=>date(r.vip_at)],['عام',r=>date(r.public_at)],['الحالة',r=>pill(r.listed?'مفعّل':'مخفي')]],r=>rowActions(btn('تعديل',()=>{for(const k of ['version','build','sha256','notes'])input[k].value=r[k]||'';input.url.value=r.release_url;input.vip_at.value=dateLocal(r.vip_at);input.public_at.value=dateLocal(r.public_at);input.listed.checked=r.listed;p.scrollIntoView({behavior:'smooth'});lastDirty=true;}),btn('إخفاء',()=>confirmAction('إخفاء الإصدار من قوائم التنزيل؟','release_hide',{version:r.version}))));},
  async downloads(){const d=await read('settings');const p=panel('إعدادات موقع التنزيلات');const s=d.control_downloads||{};form(p,[['title','العنوان','text',s.title||'GO~FREE'],['description','الوصف','textarea',s.description||''],['enabled','إتاحة التنزيلات','checkbox',s.enabled!==false]],v=>mutate('downloads_save',v));const a=node('a','فتح الموقع المنشور');a.href='https://ggoalstudio.github.io/go-free-downloads/';a.target='_blank';a.rel='noopener';p.append(a,node('p','يتم تغيير قائمة الإصدارات من تبويب الإصدارات. الموقع العام لن يعرض الإصدارات غير المنشورة أو المخصصة لـ VIP قبل تاريخ الإتاحة العامة.','cc-muted'));},
+ async 'operation-quotas'(){
+   const quotaRequest=(body={})=>request('/rest/v1/rpc/go_app_operation_admin',{token:session?.access_token,body});
+   const [users,policies]=await Promise.all([read('users'),quotaRequest()]);
+   const host=panel('حدود العمليات');
+   host.append(node('p','عملية لكل طلب نموذج أو إرسال مهمة، وعملية لكل منصة يبدأ النشر عليها. يُحتسب التشغيل المجدول وقت الإرسال.','cc-muted'));
+   const quotas=new Map(policies.map(row=>[row.user_id,row]));
+   const labels=[['limited','محدود'],['unlimited','بدون حد'],['closed','مغلق']];
+   grid(users.filter(user=>user.role==='user'),[
+     ['المستخدم',user=>user.email],
+     ['الوضع',user=>labels.find(([value])=>value===quotas.get(user.id)?.mode)?.[1]||'الإعداد السابق'],
+     ['المستهلك',user=>quotas.get(user.id)?.used??'—'],
+     ['المتبقي',user=>{
+       const quota=quotas.get(user.id);
+       if(quota?.mode==='closed')return 0;
+       if(quota?.mode==='limited')return Math.max(0,quota.operation_limit-quota.used);
+       return quota?.mode==='unlimited'?'بدون حد':'—';
+     }],
+   ],user=>{
+     const quota=quotas.get(user.id);
+     const cell=document.createDocumentFragment();
+     const editor=trialFold(cell,'تعديل الحصة');
+     const values=form(editor,[
+       ['mode','وضع العمليات','select',quota?.mode||'',quota?labels:[['','اختر وضع العمليات'],...labels]],
+       ['limit','إجمالي العمليات المسموح بها','number',quota?.operation_limit],
+     ],({mode,limit},fields)=>{
+       if(!mode||!fields.mode.checkValidity()||(mode==='limited'&&(!limit||!fields.limit.checkValidity())))
+         throw Error('اختر وضع العمليات وأدخل حدًا صحيحًا عند اختيار محدود.');
+       return quotaRequest({p_user:user.id,p_mode:mode,p_limit:mode==='limited'?Number(limit):null});
+     });
+     values.mode.required=true;
+     values.limit.min='1';
+     values.limit.max='2147483647';
+     values.limit.step='1';
+     const updateLimit=()=>{values.limit.disabled=values.mode.value!=='limited';values.limit.required=!values.limit.disabled;};
+     values.mode.addEventListener('change',updateLimit);
+     updateLimit();
+     return cell;
+   },host);
+ },
  async backups(){const [rows,users]=await Promise.all([read('backups'),read('users')]);const p=panel('إضافة وتفعيل نسخة احتياطية لمستخدم');
  p.append(node('p','اختَر المستخدم بالضبط، وارفع ملف MFM مشفّر. لا تُدخل كلمة مرور النسخة هنا. المستخدم وحده يستعيدها بعد إدخال كلمة المرور والتأكيد.','cc-muted'));
  form(p,[['user_id','المستخدم','select','',userOptions(users)],['file','ملف النسخة المشفرة (.mfm)','file']],async(v)=>{
