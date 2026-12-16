@@ -174,29 +174,88 @@
       if(active===session&&stamp===loadId)host.replaceChildren(el('p',errorText(error),'cc-error'));
     }
   }
+  async function allControllerAccounts() {
+    const members=new Map();
+    // The server returns 50 accounts and one lookahead row.
+    for(let offset=0;;offset+=50){
+      const rows=await list('',offset);
+      for(const row of rows.slice(0,50))members.set(row.id,row);
+      if(rows.length<=50)return [...members.values()];
+    }
+  }
+  function controllerOptions(select,members,operator,assigned) {
+    const current=select.value;
+    const ownEmail=operator?.email?.toLowerCase();
+    const choices=members.map(row=>{
+      const email=row.email?.trim().toLowerCase();
+      const reason=!email?'لا يوجد بريد':
+        row.role!=='user'?'حساب مالك':
+        row.membership_state!=='active'?(labels[row.membership_state]||'حساب غير نشط'):
+        row.contact_only?'بريد تواصل فقط':
+        assigned.has(email)&&email!==ownEmail?'مضاف كمتحكم بالفعل':'';
+      return {email,row,reason,label:[row.email,row.phone].filter(Boolean).join(' · ')||row.id};
+    });
+    choices.sort((a,b)=>Number(Boolean(a.reason))-Number(Boolean(b.reason))||a.label.localeCompare(b.label,'ar'));
+    select.replaceChildren(new Option('اختر حسابًا من مركز التحكم',''));
+    for(const {email,row,reason,label} of choices){
+      const option=new Option(label+(reason?' — '+reason:''),reason?'unavailable:'+row.id:email);
+      option.disabled=Boolean(reason);
+      select.add(option);
+    }
+    if(ownEmail&&![...select.options].some(option=>option.value===ownEmail)){
+      select.add(new Option(operator.email+' — الحساب الحالي',ownEmail),1);
+    }
+    select.value=current;
+  }
   async function operators(host) {
     const rows=await api('go_control_operator_list');
-    const help=el('p','المتحكم يستخدم بريده المؤكّد وكلمة مروره الخاصة، ويفعّل تطبيق المصادقة عند أول دخول. الدرجة تحدد صلاحياته.','cc-muted');
+    const assigned=new Set(rows.map(operator=>operator.email.toLowerCase()));
+    const help=el('p','اختر حسابًا من مركز التحكم وحدّد درجته. المتحكم يستخدم بريده المؤكّد وكلمة مروره الخاصة، ويفعّل تطبيق المصادقة عند أول دخول.','cc-muted');
     const invite=new URL(location.pathname,location.origin);invite.searchParams.set('register','1');
     const link=el('a','رابط تسجيل المتحكم');link.href=invite.href;
-    host.append(help,link);
+    const accountStatus=el('p','','cc-muted');
+    accountStatus.setAttribute('role','status');
+    const retry=control('إعادة تحميل الحسابات',loadChoices);
+    retry.hidden=true;
+    host.append(help,link,accountStatus,retry);
+    const forms=[];
     for(const operator of [null,...rows]){
       const card=detail(host,operator?operator.email+' · '+(operator.enabled?'مفعّل':'موقوف'):'إضافة متحكم');
       if(operator)card.append(el('p',operator.user_id?'مرتبط بحساب مؤكّد':'في انتظار تأكيد البريد والدخول','cc-muted'));
+      const email=operator?.email?.toLowerCase()||'';
       const fields=[
-        ['email','بريد المتحكم','email',operator?.email||''],
+        ['email','حساب المتحكم','select',email,operator?[[email,operator.email]]:[['','جاري تحميل الحسابات…']]],
         ['name','الاسم الظاهر','text',operator?.display_name||''],
         ['phone','جوال التواصل اختياريًا بصيغة +20…','tel',operator?.contact_phone||''],
         ['grade','درجة التحكم','select',String(operator?.grade||1),grades],
         ['enabled','السماح بالدخول للإدارة','checkbox',operator?.enabled??true]
       ];
       const inputs=edit(card,fields,async values=>{
+        if(!values.email)throw Error('اختر حساب المتحكم أولًا.');
         if(!await confirmChange('حفظ المتحكم ودرجة صلاحياته؟'))return;
         await api('go_control_operator_save',{p_id:operator?.id||null,p_email:values.email,p_name:values.name,p_phone:values.phone,
           p_grade:Number(values.grade),p_enabled:values.enabled});
         await renderExtra(host,'operators');
       });
       inputs.email.required=true;inputs.name.maxLength=80;
+      forms.push({select:inputs.email,operator});
+    }
+    await loadChoices();
+    async function loadChoices(){
+      accountStatus.textContent='جاري تحميل حسابات مركز التحكم…';
+      retry.hidden=true;
+      try{
+        const members=await allControllerAccounts();
+        if(!host.contains(accountStatus))return;
+        for(const {select,operator} of forms)controllerOptions(select,members,operator,assigned);
+        const canAdd=[...forms[0].select.options].some(option=>option.value&&!option.disabled);
+        accountStatus.textContent=canAdd?'':'لا توجد حسابات مؤهلة لإضافة متحكم جديد.';
+      }catch(error){
+        if(!host.contains(accountStatus))return;
+        forms[0].select.options[0].textContent='تعذّر تحميل الحسابات';
+        accountStatus.textContent='تعذّر تحميل حسابات مركز التحكم. '+errorText(error);
+        retry.hidden=false;
+      }
     }
   }
   async function telegram(host){

@@ -457,7 +457,32 @@ const sections={
  async overview(){const d=await read('overview');cards(d);chart(d);const p=panel('حالة النشر حسب المنصة');grid(d.social||[],[['المنصة',r=>r.provider],['الحالة',r=>pill(r.status)],['العدد',r=>r.total]],null,p);},
  async reports(){await sections.overview();const p=panel('تصدير ملخص الإحصائيات');p.append(btn('تصدير CSV',async()=>{const d=await read('overview');const text=['metric,value',...Object.entries(d).filter(([,v])=>!Array.isArray(v)).map(([k,v])=>k+','+v)].join('\n');const a=node('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download='GO-FREE-report.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));},
  async requests(){const rows=await read('requests');const p=panel('طلبات التسجيل الجديدة بالبريد');grid(rows,[['الحساب',r=>r.email],['الطلب',r=>date(r.requested_at)],['الحالة',r=>pill(r.status)]],r=>r.status==='pending'?rowActions(btn('قبول',()=>confirmAction('قبول الحساب؟','enroll_decide',{user_id:r.user_id,approve:true,quota:0})),btn('رفض',()=>confirmAction('رفض الطلب؟','enroll_decide',{user_id:r.user_id,approve:false}))):node('span','—'),p);},
- async devices(){const rows=await read('devices');grid(rows,[['الحساب',r=>r.email],['النوع',r=>r.is_primary?'مالك أساسي':r.role],['الجهاز',r=>r.label||r.device_id.slice(0,12)],['الإصدار',r=>r.version],['آخر اتصال',r=>date(r.last_seen)],['الحالة',r=>pill(r.revoked?'ملغى':'نشط')]],r=>rowActions(btn(r.revoked?'إعادة التفعيل':'إلغاء تفعيل الجهاز',()=>confirmAction(r.revoked?'إعادة تفعيل الجهاز؟':'إلغاء تفعيل هذا الجهاز فقط؟',r.revoked?'device_restore':'device_revoke',{user_id:r.user_id,device_id:r.device_id}))));},
+ async devices(){
+  const rows=await read('devices');
+  const states={active:'نشط',frozen:'مجمّد',deleted:'في سلة الأجهزة',deregistered:'أُلغي التسجيل'};
+  const status=r=>r.device_state||(r.revoked?'frozen':'active');
+  const p=panel('إدارة الأجهزة');
+  p.append(node('p','التجميد والحذف القابل للاستعادة يوقفان الوصول. إلغاء تسجيل الجهاز يحرر ربطه ويُبقي الحساب ورقم الجوال قائمين.','cc-muted'));
+  grid(rows,[['الحساب',r=>r.email],['الجوال',r=>r.phone],['النوع',r=>r.is_primary?'مالك أساسي':r.role],
+    ['الجهاز',r=>r.label||r.device_id.slice(0,12)],['الإصدار',r=>r.version],['آخر اتصال',r=>date(r.last_seen)],
+    ['الحالة',r=>pill(states[status(r)])]],r=>{
+    const data={user_id:r.user_id,device_id:r.device_id};
+    const state=status(r);
+    if(state==='deregistered')return node('span','متاح للتسجيل من جديد','cc-muted');
+    const action=(label,prompt,name)=>btn(label,()=>confirmAction(prompt,name,data));
+    if(!r.device_state)return rowActions(state==='frozen'?
+      action('فك التجميد','استعادة هذا الجهاز؟','device_restore'):
+      action('تجميد الجهاز','تجميد وصول هذا الجهاز؟','device_revoke'));
+    const options=[
+      state==='active'?action('تجميد الجهاز','تجميد وصول هذا الجهاز؟','device_revoke'):
+        action(state==='frozen'?'فك التجميد':'استعادة من السلة',
+          r.previous_state==='frozen'?'استعادة الجهاز إلى حالة التجميد؟':'استعادة هذا الجهاز؟','device_restore'),
+      action('إلغاء تسجيل الجهاز','إلغاء ربط هذا الجهاز وإتاحة تسجيله من جديد؟ سيظل الحساب ورقم الجوال قائمين.','device_deregister')
+    ];
+    if(state!=='deleted')options.splice(1,0,action('نقل إلى سلة الأجهزة','حذف الجهاز إلى السلة القابلة للاستعادة؟','device_delete'));
+    return rowActions(...options);
+  },p);
+ },
  async vip(){const rows=await read('vip');grid(rows,[['الحساب',r=>r.email],['الحالة',r=>pill(r.status==='approved'&&Date.parse(r.expires_at)<=Date.now()?'expired':r.status)],['الحصة الإضافية',r=>r.added_quota],['تاريخ الطلب',r=>date(r.requested_at)],['الانتهاء',r=>date(r.expires_at)]],r=>{
  if(r.status==='pending'){const bonus=node('input');bonus.type='number';bonus.min=1;bonus.max=1000000;bonus.value=100;bonus.setAttribute('aria-label','الحصة الإضافية');const days=node('input');days.type='number';days.min=1;days.max=365;days.value=30;days.setAttribute('aria-label','المدة بالأيام');
  const d=node('div');d.append(bonus,days,rowActions(btn('قبول',()=>confirmAction('تفعيل VIP بالرصيد والمدة المحددين؟','vip_decide',{user_id:r.user_id,approve:true,bonus:Number(bonus.value),days:Number(days.value)})),btn('رفض',()=>confirmAction('رفض طلب VIP؟','vip_decide',{user_id:r.user_id,approve:false}))));return d;}
