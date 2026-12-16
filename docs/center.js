@@ -4,7 +4,7 @@
 const root=$('center'),nav=document.querySelector('#dashboard nav');
 const items=[
  ['overview','◈','نظرة عامة'],['requests','●','الطلبات'],['invite','✉','الدعوات'],['members','♙','المستخدمون'],
- ['operation-quotas','▤','حدود العمليات'],['devices','▣','الأجهزة'],['vip','★','اشتراكات VIP'],['trials','◈','التجارب والمجموعات'],['models','✦','النماذج'],['provider-keys','🔑','مفاتيح المزوّدين'],['social','↗','النشر والمتابعة'],
+ ['operators','♟','المتحكمون'],['operator-profile','♙','بيانات المتحكم'],['telegram','✉','إشعارات تليجرام'],['operation-quotas','▤','حدود العمليات'],['devices','▣','الأجهزة'],['vip','★','اشتراكات VIP'],['trials','◈','التجارب والمجموعات'],['models','✦','النماذج'],['provider-keys','🔑','مفاتيح المزوّدين'],['social','↗','النشر والمتابعة'],
  ['releases','⬇','الإصدارات'],['downloads','◎','موقع التنزيلات'],['backups','▤','النسخ الاحتياطية'],
  ['library','▧','المستودع'],['settings','⚙','إعدادات التطبيق'],['reports','▥','التقارير'],['support','✆','الدعم'],['audit','▩','سجل الأمان']
 ];
@@ -372,7 +372,7 @@ function cards(data){const names={users:'المستخدمون',active_users:'ح�
  const g=node('div','','cc-grid');for(const [key,label] of Object.entries(names)){const c=node('article','','cc-stat');c.append(node('span',label,'cc-muted'),node('b',data[key]??0));g.append(c);}root.append(g);}
 function chart(data){const p=panel('الاستخدام خلال آخر 30 يومًا'),c=node('div','','cc-chart');const entries=data.daily_usage||[];const max=Math.max(1,...entries.map(x=>Number(x.operations)));
  for(const x of entries){const b=node('div','','cc-bar');b.style.height=Math.max(4,Number(x.operations)*110/max)+'px';b.title=x.day+' : '+x.operations;c.append(b);}if(!entries.length)c.append(node('p','لا توجد بيانات استخدام مسجلة.','cc-muted'));p.append(c);}
-function userOptions(rows){return [['','اختر حسابًا'],...rows.map(r=>[r.id,(r.email||r.id)])];}
+function userOptions(rows){return [['','اختر حسابًا'],...rows.filter(r=>!r.suspended).map(r=>[r.id,(r.email||r.id)])];}
 function dateLocal(v){const d=v?new Date(v):new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
 const trialRequest=(action,data={})=>request('/rest/v1/rpc/go_trial_admin',{
  token:session?.access_token,body:{p_action:action,p_data:data}
@@ -451,6 +451,9 @@ async function renderTrials(){
 }
 const sections={
  trials:renderTrials,
+ operators:()=>GoMemberAdmin.renderExtra(panel('درجات وصلاحيات المتحكمين'),'operators'),
+ telegram:()=>GoMemberAdmin.renderExtra(panel('تنبيهات تسجيل الأعضاء'),'telegram'),
+ 'operator-profile':()=>GoMemberAdmin.renderExtra(panel('تعديل بيانات المتحكم'),'operator-profile'),
  async overview(){const d=await read('overview');cards(d);chart(d);const p=panel('حالة النشر حسب المنصة');grid(d.social||[],[['المنصة',r=>r.provider],['الحالة',r=>pill(r.status)],['العدد',r=>r.total]],null,p);},
  async reports(){await sections.overview();const p=panel('تصدير ملخص الإحصائيات');p.append(btn('تصدير CSV',async()=>{const d=await read('overview');const text=['metric,value',...Object.entries(d).filter(([,v])=>!Array.isArray(v)).map(([k,v])=>k+','+v)].join('\n');const a=node('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download='GO-FREE-report.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));},
  async requests(){const rows=await read('requests');const p=panel('طلبات التسجيل الجديدة بالبريد');grid(rows,[['الحساب',r=>r.email],['الطلب',r=>date(r.requested_at)],['الحالة',r=>pill(r.status)]],r=>r.status==='pending'?rowActions(btn('قبول',()=>confirmAction('قبول الحساب؟','enroll_decide',{user_id:r.user_id,approve:true,quota:0})),btn('رفض',()=>confirmAction('رفض الطلب؟','enroll_decide',{user_id:r.user_id,approve:false}))):node('span','—'),p);},
@@ -713,17 +716,35 @@ const sections={
  async support(){const rows=await read('support');grid(rows,[['المستخدم',r=>r.email],['الطلب',r=>r.message],['الأولوية',r=>r.priority?'VIP':'عادي'],['الحالة',r=>pill(r.status)],['التاريخ',r=>date(r.created_at)]],r=>r.status==='open'?rowActions(btn('تم الحل',()=>confirmAction('إغلاق طلب الدعم؟','support_close',{id:r.id}))):node('span','—'));},
  async audit(){const rows=await read('audit');const security=panel('حماية حساب الإدارة');security.append(node('p','استخدم تطبيق مصادقة لتأمين الوصول إلى العمليات الإدارية.','cc-muted'),btn('تفعيل التحقق بخطوتين',()=>enrollAdminMfa()));grid(rows,[['التاريخ',r=>date(r.created_at)],['المالك',r=>r.email],['الإجراء',r=>r.action]]);}
 };
-function current(){const h=location.hash.slice(1);return items.some(i=>i[0]===h)?h:'overview';}
+function availableSections(){
+ const grade=window.GoMemberAdmin?.grade||0;
+ if(grade>0&&grade<4)return items.filter(([id])=>['members','operator-profile'].includes(id));
+ return items.filter(([id])=>id!=='operator-profile'&&(grade===4||!['operators','telegram'].includes(id)));
+}
+function current(){
+ const allowed=availableSections(), hash=location.hash.slice(1);
+ return allowed.some(item=>item[0]===hash)?hash:allowed[0][0];
+}
+function paintNav(){
+ nav.replaceChildren(...availableSections().map(([id,icon,label])=>{
+   const a=node('a',icon+'  '+label);a.href='#'+id;return a;
+ }));
+}
 async function show(force=false){
  if(!session||$('dashboard').hidden)return;
  if(loadingView){queuedView=true;return;}
  const next=current();if(!force&&next===route)return;
- route=next;lastDirty=false;
+ route=next;lastDirty=false;paintNav();
  const stamp=++loadSeq;loadingView=true;
  for(const a of nav.querySelectorAll('a'))a.setAttribute('aria-current',a.hash==='#'+next?'page':'false');
  for(const id of oldIds)$(id).hidden=id!==next;
  root.hidden=next==='invite'||next==='members';
- if(root.hidden){loadingView=false;return;}
+ if(root.hidden){
+   if(next==='members'&&window.GoMemberAdmin?.grade)await GoMemberAdmin.showMembers();
+   loadingView=false;
+   if(queuedView){queuedView=false;setTimeout(()=>show(true),0);}
+   return;
+ }
  root.replaceChildren();
  const title=node('div','','center-title'),h=node('div');h.append(node('h2',items.find(i=>i[0]===next)[2]),node('p','إدارة GO~FREE • بيانات مباشرة من الخادم','center-sub'));title.append(h,node('span',sync?.connected()?'● متصل لحظيًا':'● تحديث دوري','cc-live'),btn('تحديث',()=>show(true)));root.append(title);
  try{await sections[next]?.();}catch(e){if(stamp===loadSeq)root.append(node('p','تعذر تحميل هذا القسم: '+(e.message||e),'cc-error'));}
@@ -732,14 +753,14 @@ async function show(force=false){
 function startSync(){
  if(!session)return;
  sync?.stop();sync=GoControlSync({url:server,key:publicKey,getSession:()=>session,onChange:async()=>{
-  if(!session||busyAction||loadingView||lastDirty||document.querySelector('dialog[open]'))return;
-  if(oldIds.includes(current())){await load().catch(()=>{});}
+  if(!session||busyAction||loadingView||lastDirty||window.GoMemberAdmin?.reading()||document.querySelector('dialog[open]'))return;
+  if(oldIds.includes(current())&&current()!=='members'){await load().catch(()=>{});}
   await show(true);
  }});
 }
-nav.replaceChildren(...items.map(([id,icon,label])=>{const a=node('a',icon+'  '+label);a.href='#'+id;return a;}));
+paintNav();
 window.addEventListener('hashchange',()=>show());
 document.addEventListener('control-dashboard-loaded',()=>{if(!sync&&session)startSync();setTimeout(()=>show(true),0);});
-const previousSignout=$('signout').onclick;$('signout').onclick=async()=>{sync?.stop();sync=null;catalogViews.clear();root.replaceChildren();route='';await previousSignout();};
+const previousSignout=$('signout').onclick;$('signout').onclick=async()=>{sync?.stop();sync=null;window.GoMemberAdmin?.clear();catalogViews.clear();root.replaceChildren();route='';await previousSignout();};
 })()
 if('serviceWorker' in navigator&&location.protocol==='https:'&&location.hostname!=='appassets.androidplatform.net')navigator.serviceWorker.register('./service-worker.js').catch(()=>{});

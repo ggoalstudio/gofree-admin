@@ -48,3 +48,9 @@ main{width:min(1520px,calc(100% - 24px))}.masthead .brand{color:#13212a}
 .masthead #signout:focus-visible {
   outline-color: #13212a;
 }
+
+.cc-member-details { display:grid; grid-template-columns:minmax(6rem,max-content) minmax(0,1fr); gap:.45rem .7rem; }
+.cc-member-details dt { color:#a7c1cf; }
+.cc-member-details dd { margin:0; overflow-wrap:anywhere; }
+#member-list .cc-card { margin-block:.55rem; }
+#member-list .cc-actions { margin-block:.55rem; }

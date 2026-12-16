@@ -45,6 +45,7 @@ async function request(path, {body, token, method = 'POST'} = {}) {
 
 const rpc = (name, body) => request('/rest/v1/rpc/go_web_admin_' + name, {body, token: session?.access_token});
 const errors = {
+  member_admin_required: 'هذا الحساب غير مضاف كمالك أو متحكم. تأكد من البريد وصلاحية الوصول.',
   primary_owner_required: 'هذه اللوحة متاحة للمالك الأساسي ببريد مؤكّد.',
   owner_device_required: 'فعّل حساب المالك الأساسي في التطبيق أولًا، ثم أعد محاولة حفظ الدعوة.',
   protected_owner: 'هذا الحساب محمي من تغيير الدور أو الإيقاف من اللوحة.',
@@ -214,16 +215,21 @@ async function load(initial = false) {
   const active = session;
   loading = true;
   try {
-    const data = await rpc('dashboard', {p_query: query, p_offset: offset});
-    if (id !== loadId || active !== session) return;
-    renderRequests(data);
-    renderInvitations(data.invitations);
-    renderAccounts(data.accounts);
-    document.dispatchEvent(new CustomEvent('control-dashboard-loaded', {detail: data}));
+    const access=await window.GoMemberAdmin?.checkAccess(initial);
+    if(id!==loadId||(!initial&&active!==session))return;
+    const data=!access||access.grade===4?await rpc('dashboard',{p_query:query,p_offset:offset}):null;
+    if (id !== loadId || (!initial&&active!==session)) return;
+    if(data){
+      renderRequests(data);
+      renderInvitations(data.invitations);
+    }
+    if(!access)renderAccounts(data.accounts);
     if (initial) {
       $('identity').textContent = session.user?.email || '';
       view('dashboard');
     }
+    if(access&&location.hash==='#members')await window.GoMemberAdmin.showMembers();
+    if(initial||!access||data)document.dispatchEvent(new CustomEvent('control-dashboard-loaded',{detail:data}));
   } finally { if (id === loadId) loading = false; }
 }
 
@@ -410,10 +416,14 @@ $('copy-temporary').onclick = async () => {
     message('انسخ كلمة المرور من الحقل.');
   }
 };
-submit('search-form', async ({query: text}) => { query = text.trim(); offset = 0; await load(); });
+async function loadMembers(){
+  if(window.GoMemberAdmin?.grade)return window.GoMemberAdmin.showMembers();
+  return load();
+}
+submit('search-form', async ({query: text}) => { query = text.trim(); offset = 0; await loadMembers(); });
 $('refresh').onclick = () => load().catch(showError);
-$('prev').onclick = () => { if (!loading) { offset = Math.max(0, offset - 50); load().catch(showError); } };
-$('next').onclick = () => { if (!loading) { offset += 50; load().catch(showError); } };
+$('prev').onclick = () => { if (!loading) { offset = Math.max(0, offset - 50); loadMembers().catch(showError); } };
+$('next').onclick = () => { if (!loading) { offset += 50; loadMembers().catch(showError); } };
 $('copy-link').onclick = async () => {
   try { await navigator.clipboard.writeText(registration.href); message('تم نسخ الرابط.'); }
   catch { $('register-link').select(); message('حدّد الرابط وانسخه من الحقل.'); }
