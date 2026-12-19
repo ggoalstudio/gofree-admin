@@ -4,7 +4,7 @@
 const root=$('center'),nav=document.querySelector('#dashboard nav');
 const items=[
  ['overview','◈','نظرة عامة'],['requests','●','الطلبات'],['invite','✉','الدعوات'],['members','♙','المستخدمون'],
- ['operators','♟','المتحكمون'],['operator-profile','♙','بيانات المتحكم'],['telegram','✉','إشعارات تليجرام'],['operation-quotas','▤','حدود العمليات'],['devices','▣','الأجهزة'],['vip','★','اشتراكات VIP'],['trials','◈','التجارب والمجموعات'],['models','✦','النماذج'],['provider-keys','🔑','مفاتيح المزوّدين'],['social','↗','النشر والمتابعة'],
+ ['operators','♟','المتحكمون'],['operator-profile','♙','بيانات المتحكم'],['telegram','✉','إشعارات تليجرام'],['operation-quotas','▤','حدود العمليات'],['devices','▣','الأجهزة'],['vip','★','اشتراكات VIP'],['trials','◈','التجارب والمجموعات'],['models','✦','النماذج'],['bridge-accounts','◈','حسابات الربط السحابي'],['provider-keys','🔑','مفاتيح المزوّدين'],['social','↗','النشر والمتابعة'],
  ['releases','⬇','الإصدارات'],['downloads','◎','موقع التنزيلات'],['backups','▤','النسخ الاحتياطية'],
  ['library','▧','المستودع'],['settings','⚙','إعدادات التطبيق'],['reports','▥','التقارير'],['support','✆','الدعم'],['audit','▩','سجل الأمان']
 ];
@@ -449,7 +449,94 @@ async function renderTrials(){
  }
  search.oninput=draw;draw();
 }
+const bridgeAccountsUrl='https://wzyxqvbqesfuraskssad.supabase.co/functions/v1/bridge-accounts-admin';
+const bridgeErrors={
+ sign_in_required:'سجّل دخولك مرة أخرى.',
+ owner_required:'هذا التبويب متاح للمالك فقط.',
+ mfa_required:'يلزم التحقق بخطوتين لإدارة حسابات الربط.',
+ email_exists:'البريد مسجّل بالفعل في مشروع الربط.',
+ email_address_invalid:'أدخل بريدًا إلكترونيًا صالحًا.',
+ weak_password:'اختر كلمة سر من 12 حرفًا على الأقل وبحد أقصى 72 بايت.',
+ same_password:'اختر كلمة سر مختلفة.',
+ account_unavailable:'حساب الربط غير متاح.',
+};
+async function bridgeAccountRequest(values){
+ const token=session?.access_token;
+ if(!token)throw Error(bridgeErrors.sign_in_required);
+ let response;
+ try{
+   response=await fetch(bridgeAccountsUrl,{
+     method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+     body:JSON.stringify(values),signal:AbortSignal.timeout(45000),
+   });
+ }catch{throw Error('تعذر الاتصال بخادم حسابات الربط.');}
+ const result=await response.json().catch(()=>null);
+ if(!response.ok||!result)throw Error(bridgeErrors[result?.error]||'تعذر تنفيذ العملية على خادم الربط.');
+ return result;
+}
+async function showBridgeAccounts(){
+ const host=panel('إدارة حسابات ربط ChatGPT');
+ const status=node('p','','cc-muted'),results=node('div');
+ status.setAttribute('role','status');
+ host.append(node('p','أضف حسابًا مستقلًا للربط بين ChatGPT والموبايل، أو عدّل بيانات الدخول لحساب موجود.','cc-muted'),status);
+ const currentUser=session?.user?.id;
+ const live=()=>host.isConnected&&session?.user?.id===currentUser;
+ let page=1;
+ async function loadAccounts(targetPage){
+   const result=await bridgeAccountRequest({action:'list',page:targetPage});
+   if(!live())return;
+   if(!Array.isArray(result.accounts))throw Error('تعذر قراءة حسابات الربط.');
+   page=targetPage;
+   status.textContent='';
+   results.replaceChildren();
+   for(const account of result.accounts){
+     const details=node('details','','cc-card');
+     const email=node('bdi',account.email);
+     const summary=node('summary');summary.append(email);
+     details.append(summary);
+     const emailForm=form(details,[['email','البريد الجديد','email',account.email]],async values=>{
+       await bridgeAccountRequest({action:'email',id:account.id,email:values.email});
+     },'تغيير البريد');
+     emailForm.email.required=true;
+     emailForm.email.dir='ltr';
+     const passwordForm=form(details,[['password','كلمة سر جديدة','password','']],async (values,controls)=>{
+       try{await bridgeAccountRequest({action:'password',id:account.id,password:values.password});}
+       finally{controls.password.value='';}
+     },'تعيين كلمة سر جديدة');
+     Object.assign(passwordForm.password,{required:true,minLength:12,autocomplete:'new-password'});
+     results.append(details);
+   }
+   if(!result.accounts.length)results.append(node('p','لا توجد حسابات ربط في هذه الصفحة.','cc-muted'));
+   const previous=btn('السابق',()=>loadAccounts(page-1)),next=btn('التالي',()=>loadAccounts(page+1));
+   previous.disabled=page===1;
+   next.disabled=!result.hasMore;
+   results.append(rowActions(previous,next));
+ }
+ try{await loadAccounts(1);}
+ catch(error){
+   if(!live())return;
+   status.textContent=error.message;
+   if(error.message===bridgeErrors.mfa_required){
+     host.append(btn('تأكيد التحقق بخطوتين',async()=>{
+       await ensureAdminMfa();
+       if(currentAal()!=='aal2')await enrollAdminMfa();
+       await show(true);
+     }));
+   }
+   return;
+ }
+ if(!live())return;
+ const controls=form(host,[['email','بريد حساب الربط','email',''],['password','كلمة المرور','password','']],async (values,fields)=>{
+   try{await bridgeAccountRequest({action:'create',email:values.email,password:values.password});}
+   finally{fields.password.value='';}
+ },'إضافة حساب ربط');
+ controls.email.required=true;
+ controls.email.dir='ltr';
+ Object.assign(controls.password,{required:true,minLength:12,autocomplete:'new-password'});
+ host.append(results);
+}
 const sections={
+ 'bridge-accounts':showBridgeAccounts,
  trials:renderTrials,
  operators:()=>GoMemberAdmin.renderExtra(panel('درجات وصلاحيات المتحكمين'),'operators'),
  telegram:()=>GoMemberAdmin.renderExtra(panel('تنبيهات تسجيل الأعضاء'),'telegram'),
@@ -744,7 +831,7 @@ const sections={
 function availableSections(){
  const grade=window.GoMemberAdmin?.grade||0;
  if(grade>0&&grade<4)return items.filter(([id])=>['members','operator-profile'].includes(id));
- return items.filter(([id])=>id!=='operator-profile'&&(grade===4||!['operators','telegram'].includes(id)));
+ return items.filter(([id])=>id!=='operator-profile'&&(grade===4||!['operators','telegram','bridge-accounts'].includes(id)));
 }
 function current(){
  const allowed=availableSections(), hash=location.hash.slice(1);
