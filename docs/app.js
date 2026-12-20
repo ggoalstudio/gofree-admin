@@ -257,20 +257,34 @@ function normalizeVerificationCode(value) {
     .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 0x6f0))
     .replace(/[\s\u200e\u200f\u061c]/g, '');
 }
-function otpDialog(title,secret=''){
+function otpDialog(title,{secret='',qr_code:qrCode}={},notice=''){
+  const svg=typeof qrCode==='string'?qrCode.trim():'';
+  const showQr=/^(?:<\?xml[^>]*>\s*)?<svg(?:\s|>)/i.test(svg);
   return new Promise(resolve=>{
     const modal=element('dialog','','item');
     const form=element('form'), actions=element('div','','cc-actions');
     const status=element('p','','cc-muted');
     status.setAttribute('role','status');
+    status.textContent=notice;
     modal.append(element('h2',title));
+    if(showQr){
+      const figure=element('figure','','mfa-qr');
+      const image=element('img');
+      image.alt='رمز QR لإعداد تطبيق المصادقة';
+      image.width=192;image.height=192;
+      image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+      figure.append(image);
+      modal.append(element('p','في Google Authenticator اضغط + ثم اختار مسح رمز QR. بعد المسح، أدخل رمز التحقق المكوّن من ٦ أرقام.'),figure);
+    }
     if(secret){
-      modal.append(element('p','انسخ مفتاح الإعداد إلى تطبيق المصادقة. بعد الإضافة، الصق الرمز المؤقت المكوّن من ٦ أرقام هنا.'));
+      const setup=showQr?element('details'):modal;
+      if(showQr)setup.append(element('summary','إدخال مفتاح الإعداد يدويًا'));
+      else setup.append(element('p','انسخ مفتاح الإعداد إلى تطبيق المصادقة. بعد الإضافة، الصق الرمز المؤقت المكوّن من ٦ أرقام هنا.'));
       const key=element('input');
       key.type='text';key.dir='ltr';key.readOnly=true;key.value=secret;
       key.setAttribute('aria-label','مفتاح الإعداد');
       key.onclick=()=>key.select();
-      modal.append(key,button('نسخ مفتاح الإعداد',async()=>{
+      setup.append(key,button('نسخ مفتاح الإعداد',async()=>{
         try{
           await navigator.clipboard.writeText(secret);
           status.textContent='تم نسخ مفتاح الإعداد.';
@@ -279,6 +293,7 @@ function otpDialog(title,secret=''){
           status.textContent='المفتاح محدد. استخدم أمر النسخ في جهازك.';
         }
       },'secondary'));
+      if(showQr)modal.append(setup);
     }
     const input=element('input');
     input.type='text';input.dir='ltr';input.inputMode='numeric';input.autocomplete='one-time-code';
@@ -322,13 +337,26 @@ function otpDialog(title,secret=''){
     document.body.append(modal);modal.showModal();input.focus();
   });
 }
-async function verifyFactor(factor,secret=''){
-  const code=await otpDialog('التحقق بخطوتين',secret);if(!code)throw new Error('تم إلغاء التحقق.');
+async function verifyFactor(factor,setup){
   const token=session.access_token;
-  const challenge=await request('/auth/v1/factors/'+encodeURIComponent(factor)+'/challenge',{token,body:{}});
-  const result=await request('/auth/v1/factors/'+encodeURIComponent(factor)+'/verify',{token,body:{challenge_id:challenge.id,code}});
-  if(!result?.access_token)throw new Error('تعذر تأكيد الرمز.');
-  session={...session,...result,user:result.user||session.user};
+  const path='/auth/v1/factors/'+encodeURIComponent(factor);
+  let notice='';
+  for(;;){
+    const code=await otpDialog('التحقق بخطوتين',setup,notice);
+    if(!code)throw new Error('تم إلغاء التحقق.');
+    const challenge=await request(path+'/challenge',{token,body:{}});
+    let result;
+    try{
+      result=await request(path+'/verify',{token,body:{challenge_id:challenge.id,code}});
+    }catch(error){
+      if(error.code!=='mfa_verification_failed'&&error.code!=='mfa_challenge_expired'&&error.message!=='Invalid TOTP code entered')throw error;
+      notice='الرمز غير صحيح أو انتهت مدته. أدخل الرمز الحالي من نفس الحساب في تطبيق المصادقة.';
+      continue;
+    }
+    if(!result?.access_token)throw new Error('تعذر تأكيد الرمز.');
+    session={...session,...result,user:result.user||session.user};
+    return;
+  }
 }
 async function ensureAdminMfa(){
   if(currentAal()==='aal2')return;
@@ -347,7 +375,7 @@ async function enrollAdminMfa(){
  }
  const factor=await request('/auth/v1/factors',{token,body:{factor_type:'totp',friendly_name:name}});
  if(!factor?.id||!factor.totp?.secret)throw new Error('تعذر إعداد تطبيق المصادقة.');
- await verifyFactor(factor.id,factor.totp.secret);
+ await verifyFactor(factor.id,factor.totp);
  message('تم تفعيل التحقق بخطوتين.');
 }
 const loginPassword = $('login-password');
