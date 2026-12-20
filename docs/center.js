@@ -15,6 +15,7 @@ const read=section=>request('/rest/v1/rpc/go_control_read',{token:session?.acces
 const mutate=(action,data)=>request('/rest/v1/rpc/go_control_change',{token:session?.access_token,body:{p_action:action,p_data:data}});
 const safeUrl=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch{return '';}};
 let sync,route='',loadSeq=0,loadingView=false,lastDirty=false,busyAction=false,queuedView=false;
+let legacyOwnerSession=false;
 let selectedCredentialProvider='openrouter';
 const catalogViews=new Map();
 function btn(label,fn,cls='secondary'){const b=node('button',label,cls);b.type='button';b.onclick=async()=>{
@@ -831,7 +832,9 @@ const sections={
 function availableSections(){
  const grade=window.GoMemberAdmin?.grade||0;
  if(grade>0&&grade<4)return items.filter(([id])=>['members','operator-profile'].includes(id));
- return items.filter(([id])=>id!=='operator-profile'&&(grade===4||!['operators','telegram','bridge-accounts'].includes(id)));
+ const owner=grade===4||(grade===0&&legacyOwnerSession);
+ return items.filter(([id])=>id!=='operator-profile'&&
+   (grade===4||!['operators','telegram'].includes(id))&&(owner||id!=='bridge-accounts'));
 }
 function current(){
  const allowed=availableSections(), hash=location.hash.slice(1);
@@ -872,7 +875,11 @@ function startSync(){
 }
 paintNav();
 window.addEventListener('hashchange',()=>show());
-document.addEventListener('control-dashboard-loaded',()=>{if(!sync&&session)startSync();setTimeout(()=>show(true),0);});
-const previousSignout=$('signout').onclick;$('signout').onclick=async()=>{sync?.stop();sync=null;window.GoMemberAdmin?.clear();catalogViews.clear();root.replaceChildren();route='';await previousSignout();};
+document.addEventListener('control-dashboard-loaded',event=>{
+ legacyOwnerSession=Boolean(event.detail)&&!window.GoMemberAdmin?.grade;
+ if(!sync&&session)startSync();
+ setTimeout(()=>show(true),0);
+});
+const previousSignout=$('signout').onclick;$('signout').onclick=async()=>{sync?.stop();sync=null;window.GoMemberAdmin?.clear();catalogViews.clear();legacyOwnerSession=false;root.replaceChildren();route='';await previousSignout();};
 })()
 if('serviceWorker' in navigator&&location.protocol==='https:'&&location.hostname!=='appassets.androidplatform.net')navigator.serviceWorker.register('./service-worker.js').catch(()=>{});

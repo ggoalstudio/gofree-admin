@@ -5,8 +5,8 @@ header{background:linear-gradient(105deg,#f5df96,#cda541,#f9e5a4);color:#101923;
 main{max-width:1520px;padding:24px;box-sizing:border-box}
 #dashboard:not([hidden]){display:grid;grid-template-columns:230px minmax(0,1fr);gap:18px}
 #dashboard>.bar,#dashboard>.dashboard-header,#dashboard>div:first-child{grid-column:1/-1}
-#dashboard>nav{grid-column:1;grid-row:2/span 8;display:flex;flex-direction:column;gap:6px;align-self:start;position:sticky;top:85px;max-height:calc(100vh - 110px);overflow:auto;padding:12px;background:var(--cc-card);border:1px solid var(--cc-line);border-radius:16px}
-#dashboard>nav a{color:var(--cc-muted);display:block;padding:11px 12px;border-radius:9px;text-decoration:none;font-weight:700;white-space:nowrap}
+#dashboard>nav{grid-column:1;grid-row:2/span 8;display:flex;flex-flow:column nowrap;align-items:stretch;gap:6px;align-self:start;position:sticky;top:85px;max-height:calc(100vh - 110px);overflow:auto;padding:12px;background:var(--cc-card);border:1px solid var(--cc-line);border-radius:16px}
+#dashboard>nav a{color:var(--cc-muted);display:block;flex:0 0 auto;min-width:0;padding:11px 12px;border-radius:9px;text-decoration:none;font-weight:700;white-space:normal;overflow-wrap:anywhere}
 #dashboard>nav a[aria-current="page"]{color:#13212c;background:var(--cc-gold)}
 #dashboard>section{grid-column:2;min-width:0;align-self:start}
 #dashboard>section[hidden]{display:none!important}
@@ -26,7 +26,7 @@ main{max-width:1520px;padding:24px;box-sizing:border-box}
 .cc-chart{display:flex;align-items:end;gap:5px;min-height:125px;overflow:auto;padding:12px 6px;border-bottom:1px solid var(--cc-line)}.cc-bar{flex:1;min-width:13px;background:linear-gradient(#37d6a7,#28717b);border-radius:4px 4px 0 0}
 .cc-error{color:#ffb0b0}.cc-muted{color:var(--cc-muted);font-size:13px}.cc-empty{padding:24px;text-align:center;color:var(--cc-muted)}
 .cc-mobile{display:none}
-@media(max-width:800px){main{padding:12px}#dashboard:not([hidden]){display:block}#dashboard>nav{position:static;display:flex;flex-direction:row;overflow:auto;padding:8px;margin:12px 0 16px;max-height:none;border-radius:10px;scrollbar-width:thin}#dashboard>nav a{font-size:13px}#dashboard>nav a[aria-current="page"]{background:var(--cc-gold)}.center-content{padding:12px}.cc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cc-stat{padding:10px}.cc-stat b{font-size:22px}.center-title h2{font-size:22px}.cc-form{grid-template-columns:1fr}.cc-table{min-width:580px}.cc-mobile{display:block}}
+@media(max-width:800px){main{padding:12px}#dashboard:not([hidden]){display:block}#dashboard>nav{position:static;overflow:auto;padding:8px;margin:12px 0 16px;max-height:min(45vh,20rem);border-radius:10px;scrollbar-width:thin}#dashboard>nav a{font-size:13px}#dashboard>nav a[aria-current="page"]{background:var(--cc-gold)}.center-content{padding:12px}.cc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cc-stat{padding:10px}.cc-stat b{font-size:22px}.center-title h2{font-size:22px}.cc-form{grid-template-columns:1fr}.cc-table{min-width:580px}.cc-mobile{display:block}}
 /* Only the outer product header is sticky. The dashboard heading occupies its own row. */
 #dashboard>.page-heading{grid-column:1/-1;position:static;z-index:auto;background:var(--cc-card);color:var(--cc-text);padding:12px 16px;border:1px solid var(--cc-line);border-radius:12px}
 #dashboard>.page-heading h1{margin:0;color:var(--cc-gold)}
