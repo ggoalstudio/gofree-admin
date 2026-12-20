@@ -257,9 +257,32 @@ function normalizeVerificationCode(value) {
     .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 0x6f0))
     .replace(/[\s\u200e\u200f\u061c]/g, '');
 }
+function authenticatorQrSource(value){
+  if(typeof value!=='string')return '';
+  let markup=value.trim();
+  const data=markup.match(/^data:image\/svg\+xml([^,]*),([\s\S]*)$/i);
+  if(data){
+    try{
+      markup=/;base64(?:;|$)/i.test(data[1])?atob(data[2]):
+        data[2].trimStart().startsWith('<')?data[2]:decodeURIComponent(data[2]);
+    }catch{return '';}
+  }
+  const document=new DOMParser().parseFromString(markup,'image/svg+xml');
+  const svg=document.documentElement;
+  if(svg.localName!=='svg'||svg.namespaceURI!=='http://www.w3.org/2000/svg'||
+    document.getElementsByTagName('parsererror').length)return '';
+  const width=Number(svg.getAttribute('width'));
+  const height=Number(svg.getAttribute('height'));
+  if(!svg.hasAttribute('viewBox')&&width>0&&height>0)svg.setAttribute('viewBox','0 0 '+width+' '+height);
+  const background=document.createElementNS(svg.namespaceURI,'rect');
+  background.setAttribute('width','100%');
+  background.setAttribute('height','100%');
+  background.setAttribute('fill','white');
+  svg.prepend(background);
+  return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(svg));
+}
 function otpDialog(title,{secret='',qr_code:qrCode}={},notice=''){
-  const svg=typeof qrCode==='string'?qrCode.trim():'';
-  const showQr=/^(?:<\?xml[^>]*>\s*)?<svg(?:\s|>)/i.test(svg);
+  const qrSource=authenticatorQrSource(qrCode);
   return new Promise(resolve=>{
     const modal=element('dialog','','item');
     const form=element('form'), actions=element('div','','cc-actions');
@@ -267,18 +290,18 @@ function otpDialog(title,{secret='',qr_code:qrCode}={},notice=''){
     status.setAttribute('role','status');
     status.textContent=notice;
     modal.append(element('h2',title));
-    if(showQr){
+    if(qrSource){
       const figure=element('figure','','mfa-qr');
       const image=element('img');
       image.alt='رمز QR لإعداد تطبيق المصادقة';
       image.width=192;image.height=192;
-      image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+      image.src=qrSource;
       figure.append(image);
       modal.append(element('p','في Google Authenticator اضغط + ثم اختار مسح رمز QR. بعد المسح، أدخل رمز التحقق المكوّن من ٦ أرقام.'),figure);
     }
     if(secret){
-      const setup=showQr?element('details'):modal;
-      if(showQr)setup.append(element('summary','إدخال مفتاح الإعداد يدويًا'));
+      const setup=qrSource?element('details'):modal;
+      if(qrSource)setup.append(element('summary','إدخال مفتاح الإعداد يدويًا'));
       else setup.append(element('p','انسخ مفتاح الإعداد إلى تطبيق المصادقة. بعد الإضافة، الصق الرمز المؤقت المكوّن من ٦ أرقام هنا.'));
       const key=element('input');
       key.type='text';key.dir='ltr';key.readOnly=true;key.value=secret;
@@ -293,7 +316,7 @@ function otpDialog(title,{secret='',qr_code:qrCode}={},notice=''){
           status.textContent='المفتاح محدد. استخدم أمر النسخ في جهازك.';
         }
       },'secondary'));
-      if(showQr)modal.append(setup);
+      if(qrSource)modal.append(setup);
     }
     const input=element('input');
     input.type='text';input.dir='ltr';input.inputMode='numeric';input.autocomplete='one-time-code';
