@@ -251,14 +251,75 @@ function currentAal(){
   try{const token=session.access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');return JSON.parse(atob(token.padEnd(Math.ceil(token.length/4)*4,'='))).aal||'aal1';}
   catch{return 'aal1';}
 }
+function normalizeVerificationCode(value) {
+  return value.trim()
+    .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 0x6f0))
+    .replace(/[\s\u200e\u200f\u061c]/g, '');
+}
 function otpDialog(title,secret=''){
   return new Promise(resolve=>{
-    const modal=element('dialog','','item');modal.append(element('h2',title));
-    if(secret){modal.append(element('p','أضف المفتاح التالي يدويًا إلى تطبيق المصادقة. لا تشاركه مع أحد.'));const code=element('code',secret);code.dir='ltr';modal.append(code);}
-    const input=element('input');input.type='text';input.inputMode='numeric';input.autocomplete='one-time-code';input.maxLength=6;input.setAttribute('aria-label','رمز التحقق من ستة أرقام');
-    const ok=button('تحقق',()=>{if(!/^\d{6}$/.test(input.value)){input.setCustomValidity('أدخل ستة أرقام');input.reportValidity();return;}resolve(input.value);modal.close();});
-    input.oninput=()=>input.setCustomValidity('');
-    modal.append(input,ok,button('إلغاء',()=>modal.close(),'secondary'));modal.onclose=()=>{resolve(null);modal.remove();};document.body.append(modal);modal.showModal();input.focus();
+    const modal=element('dialog','','item');
+    const form=element('form'), actions=element('div','','cc-actions');
+    const status=element('p','','cc-muted');
+    status.setAttribute('role','status');
+    modal.append(element('h2',title));
+    if(secret){
+      modal.append(element('p','انسخ مفتاح الإعداد إلى تطبيق المصادقة. بعد الإضافة، الصق الرمز المؤقت المكوّن من ٦ أرقام هنا.'));
+      const key=element('input');
+      key.type='text';key.dir='ltr';key.readOnly=true;key.value=secret;
+      key.setAttribute('aria-label','مفتاح الإعداد');
+      key.onclick=()=>key.select();
+      modal.append(key,button('نسخ مفتاح الإعداد',async()=>{
+        try{
+          await navigator.clipboard.writeText(secret);
+          status.textContent='تم نسخ مفتاح الإعداد.';
+        }catch{
+          key.focus();key.select();
+          status.textContent='المفتاح محدد. استخدم أمر النسخ في جهازك.';
+        }
+      },'secondary'));
+    }
+    const input=element('input');
+    input.type='text';input.dir='ltr';input.inputMode='numeric';input.autocomplete='one-time-code';
+    input.setAttribute('aria-label','رمز التحقق من ستة أرقام');
+    input.placeholder='رمز التحقق من ستة أرقام';
+    const codeError='أدخل الرمز المكوّن من ٦ أرقام من تطبيق المصادقة.';
+    function acceptPaste(value){
+      const digits=normalizeVerificationCode(value);
+      if(/^\d{6}$/.test(digits)){
+        input.value=digits;
+        status.textContent='';
+      }else status.textContent=codeError;
+      input.focus();
+    }
+    input.addEventListener('paste',event=>{
+      if(!event.clipboardData)return;
+      event.preventDefault();
+      acceptPaste(event.clipboardData.getData('text'));
+    });
+    input.addEventListener('input',()=>{status.textContent='';});
+    const paste=button('لصق رمز التحقق',async()=>{
+      try{acceptPaste(await navigator.clipboard.readText());}
+      catch{
+        input.focus();
+        status.textContent='الصق الرمز في الخانة باستخدام أمر اللصق في جهازك.';
+      }
+    },'secondary');
+    const ok=element('button','تحقق');
+    const cancel=button('إلغاء',()=>modal.close(),'secondary');
+    ok.type='submit';paste.type='button';cancel.type='button';
+    actions.append(paste,ok,cancel);
+    form.append(input,actions,status);
+    form.onsubmit=event=>{
+      event.preventDefault();
+      const digits=normalizeVerificationCode(input.value);
+      if(!/^\d{6}$/.test(digits)){status.textContent=codeError;input.focus();return;}
+      resolve(digits);modal.close();
+    };
+    modal.append(form);
+    modal.onclose=()=>{resolve(null);modal.remove();};
+    document.body.append(modal);modal.showModal();input.focus();
   });
 }
 async function verifyFactor(factor,secret=''){
@@ -276,9 +337,15 @@ async function ensureAdminMfa(){
   if(factor)await verifyFactor(factor.id);
 }
 async function enrollAdminMfa(){
- const u=await request('/auth/v1/user',{token:session.access_token,method:'GET'});
- if((u?.factors||[]).some(f=>f.status==='verified'&&f.factor_type==='totp'))throw new Error('التحقق بخطوتين مفعّل بالفعل.');
- const factor=await request('/auth/v1/factors',{token:session.access_token,body:{factor_type:'totp',friendly_name:'GO~FREE Control Center'}});
+ const token=session.access_token;
+ const u=await request('/auth/v1/user',{token,method:'GET'});
+ const factors=(u?.factors||[]).filter(f=>f.factor_type==='totp');
+ if(factors.some(f=>f.status==='verified'))throw new Error('التحقق بخطوتين مفعّل بالفعل.');
+ const name='GO~FREE Control Center';
+ for(const pending of factors.filter(f=>f.status==='unverified'&&f.friendly_name===name)){
+   await request('/auth/v1/factors/'+encodeURIComponent(pending.id),{token,method:'DELETE'});
+ }
+ const factor=await request('/auth/v1/factors',{token,body:{factor_type:'totp',friendly_name:name}});
  if(!factor?.id||!factor.totp?.secret)throw new Error('تعذر إعداد تطبيق المصادقة.');
  await verifyFactor(factor.id,factor.totp.secret);
  message('تم تفعيل التحقق بخطوتين.');
