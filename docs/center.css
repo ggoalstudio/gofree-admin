@@ -54,3 +54,7 @@ main{width:min(1520px,calc(100% - 24px))}.masthead .brand{color:#13212a}
 .cc-member-details dd { margin:0; overflow-wrap:anywhere; }
 #member-list .cc-card { margin-block:.55rem; }
 #member-list .cc-actions { margin-block:.55rem; }
+
+.masthead #center-language { background: #172a35; color: #f8e5a3; }
+.masthead #center-language:hover { background: #203a48; }
+.masthead #center-language:focus-visible { outline: 2px solid #111d24; outline-offset: 3px; }

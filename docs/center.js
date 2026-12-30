@@ -4,7 +4,7 @@
 const root=$('center'),nav=document.querySelector('#dashboard nav');
 const items=[
  ['overview','◈','نظرة عامة'],['requests','●','الطلبات'],['invite','✉','الدعوات'],['members','♙','المستخدمون'],
- ['operators','♟','المتحكمون'],['operator-profile','♙','بيانات المتحكم'],['telegram','✉','إشعارات تليجرام'],['operation-quotas','▤','حدود العمليات'],['devices','▣','الأجهزة'],['vip','★','اشتراكات VIP'],['trials','◈','التجارب والمجموعات'],['models','✦','النماذج'],['bridge-accounts','◈','حسابات الربط السحابي'],['provider-keys','🔑','مفاتيح المزوّدين'],['social','↗','النشر والمتابعة'],
+ ['operators','♟','المتحكمون'],['operator-profile','♙','بيانات المتحكم'],['telegram','✉','إشعارات تليجرام'],['operation-quotas','▤','حدود العمليات'],['devices','▣','الأجهزة'],['vip','★','اشتراكات VIP'],['trials','◈','التجارب والمجموعات'],['models','✦','النماذج'],['bt-licenses','▣','تراخيص BT-System'],['bridge-accounts','◈','حسابات الربط السحابي'],['provider-keys','🔑','مفاتيح المزوّدين'],['social','↗','النشر والمتابعة'],
  ['releases','⬇','الإصدارات'],['downloads','◎','موقع التنزيلات'],['backups','▤','النسخ الاحتياطية'],
  ['library','▧','المستودع'],['settings','⚙','إعدادات التطبيق'],['reports','▥','التقارير'],['support','✆','الدعم'],['audit','▩','سجل الأمان']
 ];
@@ -834,7 +834,7 @@ function availableSections(){
  if(grade>0&&grade<4)return items.filter(([id])=>['members','operator-profile'].includes(id));
  const owner=grade===4||(grade===0&&legacyOwnerSession);
  return items.filter(([id])=>id!=='operator-profile'&&
-   (grade===4||!['operators','telegram'].includes(id))&&(owner||id!=='bridge-accounts'));
+   (grade===4||!['operators','telegram'].includes(id))&&(owner||!['bridge-accounts','bt-licenses'].includes(id)));
 }
 function current(){
  const allowed=availableSections(), hash=location.hash.slice(1);
@@ -845,6 +845,13 @@ function paintNav(){
    const a=node('a',icon+'  '+label);a.href='#'+id;return a;
  }));
 }
+sections['bt-licenses']=async()=>{
+ const box=panel('تراخيص أجهزة زام — اختبار المالك');
+ box.append(node('p','افتح لوحة التراخيص المتصلة بخادم اختبار BT-System، وسجّل الدخول بحساب مالك الاختبار.','cc-muted'));
+ const link=node('a','فتح تراخيص BT-System');
+ link.href='./bt-owner-index.html#licenses';
+ box.append(link);
+};
 async function show(force=false){
  if(!session||$('dashboard').hidden)return;
  if(loadingView){queuedView=true;return;}

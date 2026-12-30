@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src wss://ofepjpwnmporspavxmtm.supabase.co https://ofepjpwnmporspavxmtm.supabase.co; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>BT-System | إدارة GO~FREE</title>
+  <link rel="stylesheet" href="./bt-owner-style.css?v=372">
+  <script src="./bt-owner-center-lang.js?v=bt-stage-349" defer></script>
+  <script src="./bt-owner-app.js?v=bt-stage-370" defer></script>
+  <script src="./bt-owner-control.js?v=bt-stage-349" defer></script>
+  <script src="./bt-owner-control-sync.js?v=bt-stage-349" defer></script>
+  <script src="./bt-owner-member-admin.js?v=bt-stage-349" defer></script>
+  <script src="./bt-owner-price-catalog.js?v=bt-stage-351" defer></script>
+  <script src="./bt-owner-ads.js?v=355" defer></script>
+  <script src="./bt-owner-center.js?v=bt-stage-370" defer></script>
+  
+  <link rel="stylesheet" href="./bt-owner-center.css?v=bt-sections-352">
+  <meta name="theme-color" content="#0e161f">
+<link rel="stylesheet" href="./bt-owner-password-eye.css">
+<script defer src="./bt-owner-password-eye.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <strong id="brand" class="brand" dir="ltr">GO~FREE <small>CONTROL CENTER</small></strong>
+    <button id="signout" class="secondary" type="button" hidden>تسجيل الخروج</button>
+  </header>
+  <main>
+    <div id="status" role="status" aria-live="polite" hidden></div>
+    <section id="login" class="card narrow">
+      
+      <h1>إدارة الحسابات</h1>
+      <p>سجّل الدخول ببريد المالك أو المتحكم المعتمد.</p>
+      <form id="login-form">
+        <label>البريد الإلكتروني <input name="email" type="email" autocomplete="username" required></label>
+        <label for="login-password">كلمة المرور</label>
+        <input id="login-password" name="password" type="password" dir="ltr" autocomplete="current-password" required>
+        <button type="submit">دخول</button>
+      </form>
+      <button id="unlock-fingerprint" type="button" class="secondary" hidden>دخول بالبصمة</button>
+      <button id="show-register" type="button" class="secondary">إنشاء حساب ببريد مدعوّ</button>
+    </section>
+    <section id="register" class="card narrow" hidden>
+      <h1>إنشاء حساب GO~FREE</h1>
+      <p>استخدم البريد الذي دعاك إليه المالك. بعد تأكيد البريد، ادخل في التطبيق بنفس البريد وكلمة المرور.</p>
+      <form id="register-form">
+        <label>البريد المدعو <input name="email" type="email" autocomplete="username" required></label>
+        <label>كلمة مرور جديدة <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+        <button type="submit">إرسال رسالة تأكيد البريد</button>
+      </form>
+      <button id="show-temporary" type="button" class="secondary">معي كلمة مرور مؤقتة</button>
+      <button id="show-login" type="button" class="secondary">العودة إلى دخول المالك</button>
+    </section>
+    <section id="temporary" class="card narrow" hidden>
+      <h1>تسجيل بكلمة مرور مؤقتة</h1>
+      <form id="temporary-form">
+        <label>البريد المدعو <input name="email" type="email" autocomplete="username" required></label>
+        <label>كلمة المرور المؤقتة <input name="code" type="text" dir="ltr" autocomplete="off" spellcheck="false" maxlength="35" required></label>
+        <button type="submit">أرسل رابط تأكيد البريد</button>
+      </form>
+      <button id="temporary-back" class="secondary" type="button">العودة إلى التسجيل</button>
+    </section>
+    <section id="finish" class="card narrow" hidden>
+      <h1>اختَر كلمة مرورك الشخصية</h1>
+      <p id="finish-email" dir="ltr"></p>
+      <form id="finish-form">
+        <label id="finish-phone" hidden>رقم الهاتف المسجّل في الدعوة <input name="phone" type="tel" dir="ltr" autocomplete="tel" placeholder="+20…" maxlength="32"></label>
+        <label>كلمة المرور المؤقتة <input name="code" type="text" dir="ltr" autocomplete="off" spellcheck="false" maxlength="35" required></label>
+        <label>كلمة المرور الشخصية <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+        <label>أعد كتابة كلمة المرور <input name="confirmation" type="password" autocomplete="new-password" minlength="8" required></label>
+        <button type="submit">حفظ كلمة المرور</button>
+      </form>
+    </section>
+    <section id="confirm-phone" class="card narrow" hidden>
+      <h1>أكمل تفعيل حسابك</h1>
+      <p>اكتب رقم الهاتف الذي سجّله المالك في الدعوة.</p>
+      <form id="confirm-phone-form">
+        <label>رقم الهاتف <input name="phone" type="tel" dir="ltr" autocomplete="tel" placeholder="+20…" maxlength="32" required></label>
+        <button type="submit">تأكيد الرقم</button>
+      </form>
+    </section>
+    <section id="activated" class="card narrow" hidden>
+      <h1>اكتمل تسجيل حسابك</h1>
+      <p id="activation-summary">تسجيلك اكتمل. افتح تطبيق GO~FREE على هاتفك، وسجّل الدخول ببريدك وكلمة مرورك الشخصية.</p>
+    </section>
+    <div id="dashboard" hidden>
+      <header class="page-heading">
+        <div><h1>مركز التحكم</h1><p id="identity" dir="ltr"></p></div>
+        <div class="row"><button id="fingerprint-setting" type="button" class="secondary" hidden>تفعيل البصمة</button><button id="refresh" type="button" class="secondary">تحديث</button></div>
+      </header>
+      <nav aria-label="أقسام الإدارة">
+        <a href="#requests">الطلبات</a>
+        <a href="#invite">الدعوات</a>
+        <a href="#members">المستخدمون</a>
+      </nav>
+      <section id="center" class="center-content" hidden aria-live="polite"></section>
+      <section id="requests" class="card">
+        <h2>الطلبات المعلقة</h2>
+        <div id="request-list"></div>
+      </section>
+      <section id="invite" class="card">
+        <h2>إضافة دعوة</h2>
+        <form id="invite-form" class="row">
+          <label>بريد المستخدم <input name="email" type="email" required></label>
+          <label>رقم هاتف المستخدم <input name="phone" type="tel" dir="ltr" autocomplete="tel" placeholder="+20…" maxlength="32" required></label>
+          <label>الدور <select name="role"><option value="user">مستخدم</option></select></label>
+          <label>طريقة الدعوة <select name="method"><option value="link">رابط التسجيل</option><option value="temporary">كلمة مرور مؤقتة</option></select></label>
+          <button type="submit">حفظ الدعوة</button>
+        </form>
+        <p>شارك رابط التسجيل مع الشخص المدعو بعد حفظ الدعوة.</p>
+        <div class="row"><input id="register-link" type="url" readonly aria-label="رابط تسجيل المستخدم"><button id="copy-link" type="button" class="secondary">نسخ الرابط</button></div>
+        <div id="temporary-result" hidden>
+          <p>شارك كلمة المرور المؤقتة مع المدعو فقط. صلاحيتها سبعة أيام وتُستخدم مرة واحدة.</p>
+          <div class="row"><input id="temporary-code" readonly dir="ltr" aria-label="كلمة المرور المؤقتة"><button id="copy-temporary" type="button" class="secondary">نسخ الدعوة المؤقتة</button></div>
+        </div>
+        <div id="invitation-list"></div>
+      </section>
+      <section id="members" class="card">
+        <h2>المستخدمون والصلاحيات</h2>
+        <form id="search-form" class="row">
+          <label>البحث بالبريد أو الجوال <input name="query" type="search"></label>
+          <button type="submit" class="secondary">بحث</button>
+        </form>
+        <div id="member-list"></div>
+        <div class="row">
+          <button id="prev" type="button" class="secondary">السابق</button>
+          <button id="next" type="button" class="secondary">التالي</button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="confirm">
+    <form method="dialog">
+      <h2>تأكيد التغيير</h2>
+      <p id="confirm-text"></p>
+      <div class="row">
+        <button value="yes">تأكيد</button>
+        <button value="no" class="secondary">إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
